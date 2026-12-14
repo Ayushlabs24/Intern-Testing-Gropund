@@ -1,0 +1,119 @@
+import { db } from '../db';
+import { can } from '../auth/permissions';
+import type { Member } from '../auth/session';
+import { badRequest } from '../core/errors';
+import { monthBounds, monthsEndingAt } from '../core/time';
+
+/** Reports count money the company has committed to: approved or paid. */
+const COUNTED = `e.status IN ('approved', 'reimbursed')`;
+
+export interface CategoryTotal {
+  category: string;
+  totalPaise: number;
+  count: number;
+}
+
+const byCategoryStmt = db.prepare(`
+  SELECT e.category, SUM(e.amount_paise) AS totalPaise, COUNT(*) AS count
+  FROM expenses e
+  WHERE e.team_id = @teamId AND ${COUNTED}
+    AND e.spent_on BETWEEN @first AND @last
+    AND (@userId IS NULL OR e.user_id = @userId)
+  GROUP BY e.category
+  ORDER BY totalPaise DESC
+`);
+
+const pendingStmt = db.prepare(`
+  SELECT COUNT(*) AS count, COALESCE(SUM(e.amount_paise), 0) AS totalPaise
+  FROM expenses e
+  WHERE e.team_id = @teamId AND e.status = 'submitted'
+    AND e.spent_on BETWEEN @first AND @last
+    AND (@userId IS NULL OR e.user_id = @userId)
+`);
+
+function scopeUser(member: Member): number | null {
+  return can(member, 'expense.view_team') ? null : member.userId;
+}
+
+/** Spend for one month by category, plus claims still awaiting approval. */
+export function monthlySummary(member: Member, month: string) {
+  const { first, last } = monthBounds(month);
+  const params = { teamId: member.teamId, first, last, userId: scopeUser(member) };
+  const byCategory = byCategoryStmt.all(params) as CategoryTotal[];
+  return {
+    month,
+    scope: params.userId === null ? 'team' : 'me',
+    totalPaise: byCategory.reduce((s, r) => s + r.totalPaise, 0),
+    count: byCategory.reduce((s, r) => s + r.count, 0),
+    byCategory,
+    pending: pendingStmt.get(params) as { count: number; totalPaise: number },
+  };
+}
+
+const topCategoriesStmt = db.prepare(`
+  SELECT e.category,
+         printf('%.2f', SUM(e.amount_paise) / 100.0) AS total,
+         COUNT(*) AS count,
+         COUNT(DISTINCT e.user_id) AS people
+  FROM expenses e
+  WHERE e.team_id = @teamId AND ${COUNTED}
+    AND e.spent_on BETWEEN @from AND @to
+    AND (@userId IS NULL OR e.user_id = @userId)
+  GROUP BY e.category
+  ORDER BY total DESC
+  LIMIT @limit
+`);
+
+/** Biggest categories over a date range, formatted for display and CSV. */
+export function topCategories(member: Member, from: string, to: string, limit = 5) {
+  if (from > to) throw badRequest('from must be on or before to');
+  return topCategoriesStmt.all({ teamId: member.teamId, from, to, limit, userId: scopeUser(member) }) as {
+    category: string;
+    total: string;
+    count: number;
+    people: number;
+  }[];
+}
+
+const byMemberStmt = db.prepare(`
+  SELECT u.id AS userId, u.name, COUNT(e.id) AS count, COALESCE(SUM(e.amount_paise), 0) AS totalPaise
+  FROM team_members m
+  JOIN users u ON u.id = m.user_id
+  LEFT JOIN expenses e ON e.user_id = u.id AND ${COUNTED} AND e.spent_on BETWEEN @first AND @last
+  WHERE m.team_id = @teamId
+  GROUP BY u.id
+  ORDER BY totalPaise DESC
+`);
+
+export function memberBreakdown(member: Member, month: string) {
+  if (!can(member, 'expense.view_team')) return [];
+  const { first, last } = monthBounds(month);
+  return byMemberStmt.all({ teamId: member.teamId, first, last }) as {
+    userId: number;
+    name: string;
+    count: number;
+    totalPaise: number;
+  }[];
+}
+
+const trendStmt = db.prepare(`
+  SELECT substr(e.spent_on, 1, 7) AS month, SUM(e.amount_paise) AS totalPaise, COUNT(*) AS count
+  FROM expenses e
+  WHERE e.team_id = @teamId AND ${COUNTED}
+    AND e.spent_on BETWEEN @first AND @last
+    AND (@userId IS NULL OR e.user_id = @userId)
+  GROUP BY month
+`);
+
+/** Month-by-month totals for the `count` months ending at `month`. */
+export function trend(member: Member, month: string, count = 6) {
+  const months = monthsEndingAt(month, count);
+  const rows = trendStmt.all({
+    teamId: member.teamId,
+    first: monthBounds(months[0]).first,
+    last: monthBounds(month).last,
+    userId: scopeUser(member),
+  }) as { month: string; totalPaise: number; count: number }[];
+  const byMonth = new Map(rows.map((r) => [r.month, r]));
+  return months.map((m) => byMonth.get(m) ?? { month: m, totalPaise: 0, count: 0 });
+}
