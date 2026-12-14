@@ -172,3 +172,15 @@ CREATE TABLE IF NOT EXISTS daily_reports (
   mtd_total    INTEGER NOT NULL,
   generated_at TEXT NOT NULL
 );
+
+-- Who owes whom for a shared expense. settled_at is set once the share is paid back.
+CREATE TABLE IF NOT EXISTS expense_splits (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  expense_id   INTEGER NOT NULL REFERENCES expenses(id),
+  payer_id     INTEGER NOT NULL REFERENCES users(id),
+  user_id      INTEGER NOT NULL REFERENCES users(id),
+  share_paise  INTEGER NOT NULL CHECK (share_paise > 0),
+  settled_at   TEXT,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_splits_user ON expense_splits(user_id, settled_at);
