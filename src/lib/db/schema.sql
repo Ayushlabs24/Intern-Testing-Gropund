@@ -172,3 +172,14 @@ CREATE TABLE IF NOT EXISTS daily_reports (
   mtd_total    INTEGER NOT NULL,
   generated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS webhooks (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id     INTEGER NOT NULL REFERENCES teams(id),
+  url         TEXT NOT NULL,
+  secret      TEXT NOT NULL,
+  events      TEXT NOT NULL DEFAULT 'budget.alert',
+  created_by  INTEGER NOT NULL REFERENCES users(id),
+  last_status INTEGER,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

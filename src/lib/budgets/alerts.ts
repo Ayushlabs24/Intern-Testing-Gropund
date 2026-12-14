@@ -2,6 +2,7 @@ import { db } from '../db';
 import { formatINR, percentOf } from '../core/money';
 import { notify } from '../notifications/service';
 import { teamApproverIds } from '../teams/service';
+import { deliver } from '../webhooks/service';
 import type { Expense } from '../expenses/types';
 import { budgetsFor, spentAgainst } from './service';
 
@@ -43,6 +44,15 @@ export async function evaluateBudgetAlerts(
       const body = `${formatINR(after)} of ${formatINR(budget.amount_paise)} spent in ${month}`;
       const recipients = new Set([...teamApproverIds(budget.team_id), ...(budget.user_id ? [budget.user_id] : [])]);
       for (const uid of recipients) await notify(uid, 'budget.alert', title, body, '/budgets');
+      await deliver(budget.team_id, 'budget.alert', {
+        budgetId: budget.id,
+        category: budget.category,
+        scope: scope.toLowerCase(),
+        threshold,
+        month,
+        spentPaise: after,
+        budgetPaise: budget.amount_paise,
+      });
     }
   }
   return raised;
