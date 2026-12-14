@@ -1,0 +1,48 @@
+export const TEAM_TZ = process.env.TEAM_TIMEZONE ?? 'Asia/Kolkata';
+
+const ymd = (tz: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** Today's date (YYYY-MM-DD) in the given timezone. */
+export function todayIn(tz: string = TEAM_TZ, now: Date = new Date()): string {
+  return ymd(tz).format(now);
+}
+
+/** Current month (YYYY-MM) in the given timezone. */
+export function currentMonth(tz: string = TEAM_TZ, now: Date = new Date()): string {
+  return todayIn(tz, now).slice(0, 7);
+}
+
+export function isMonth(value: string | undefined): value is string {
+  return !!value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
+/** "2026-12" -> { first: "2026-12-01", last: "2026-12-31" } */
+export function monthBounds(month: string): { first: string; last: string } {
+  const [y, m] = month.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { first: `${month}-01`, last: `${month}-${String(lastDay).padStart(2, '0')}` };
+}
+
+/** Shift a YYYY-MM month by n months. */
+export function addMonthsToMonth(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+/** The last `count` months ending at `month`, oldest first. */
+export function monthsEndingAt(month: string, count: number): string[] {
+  return Array.from({ length: count }, (_, i) => addMonthsToMonth(month, i - count + 1));
+}
+
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export function formatMonthLabel(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
