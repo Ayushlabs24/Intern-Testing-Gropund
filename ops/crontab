@@ -1,0 +1,5 @@
+# ledgerly production crontab (prod-app-01)
+# m  h  dom mon dow  command
+30 14 *   *   *    cd /srv/ledgerly && npm run report >> /var/log/ledgerly/report.log 2>&1
+5  0  *   *   *    cd /srv/ledgerly && npm run recurring >> /var/log/ledgerly/recurring.log 2>&1
+0  3  *   *   0    cd /srv/ledgerly && sqlite3 data/app.db ".backup data/backup-$(date +\%F).db"
