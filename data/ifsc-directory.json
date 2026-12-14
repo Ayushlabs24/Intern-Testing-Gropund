@@ -1,0 +1,8 @@
+{
+  "HDFC0001234": { "bank": "HDFC Bank", "branch": "Koramangala, Bengaluru" },
+  "ICIC0000456": { "bank": "ICICI Bank", "branch": "Andheri East, Mumbai" },
+  "SBIN0005943": { "bank": "State Bank of India", "branch": "Connaught Place, New Delhi" },
+  "UTIB0000123": { "bank": "Axis Bank", "branch": "Baner, Pune" },
+  "KKBK0000678": { "bank": "Kotak Mahindra Bank", "branch": "Banjara Hills, Hyderabad" },
+  "YESB0000021": { "bank": "Yes Bank", "branch": "Salt Lake, Kolkata" }
+}
