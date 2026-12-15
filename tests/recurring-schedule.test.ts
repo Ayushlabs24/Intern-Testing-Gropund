@@ -93,6 +93,19 @@ describe('recurring claim generation', () => {
     assert.equal((nextRunDate.get(recurringId) as { next_run_on: string }).next_run_on, '2027-04-30');
   });
 
+  test('normalizes a previously overflowed cursor before it creates another claim', async () => {
+    const recurringId = addRecurring('2027-01-31', '2027-03-03');
+
+    const beforeScheduledDate = await runDueRecurring('2027-03-03');
+    assert.deepEqual(beforeScheduledDate.created, []);
+    assert.equal((nextRunDate.get(recurringId) as { next_run_on: string }).next_run_on, '2027-03-31');
+
+    const onScheduledDate = await runDueRecurring('2027-03-31');
+    const claims = expenseDates.all(recurringId) as { spent_on: string }[];
+    assert.deepEqual(onScheduledDate.created.map((claim) => claim.spentOn), ['2027-03-31']);
+    assert.deepEqual(claims.map((claim) => claim.spent_on), ['2027-03-31']);
+  });
+
   test('running the job twice for the same date does not create duplicate claims', async () => {
     const recurringId = addRecurring('2027-01-15');
 
