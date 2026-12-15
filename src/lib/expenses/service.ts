@@ -72,7 +72,7 @@ function loadVisible(member: Member, id: number): Expense {
 
   const isOwn = expense.user_id === member.userId;
   const sameTeam = expense.team_id === member.teamId;
-  if (!isOwn && !(sameTeam || can(member, 'expense.view_team'))) throw notFound('Expense');
+  if (!sameTeam || !(isOwn || can(member, 'expense.view_team'))) throw notFound('Expense');
 
   return expense;
 }
