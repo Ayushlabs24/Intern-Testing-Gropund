@@ -223,23 +223,31 @@ export async function rejectExpense(member: Member, id: number, note: string): P
 
 export async function reimburseExpense(member: Member, id: number): Promise<Expense> {
   requirePermission(member, 'expense.reimburse');
-  const expense = loadVisible(member, id);
-  assertTransition(expense.status, 'reimbursed');
+  // Visibility check up front (404 for hidden claims). The amount actually
+  // credited is taken only from a fresh read inside the transaction below.
+  loadVisible(member, id);
 
-  tx(() => {
+  const paidPaise = tx(() => {
+    const expense = loadVisible(member, id);
+    assertTransition(expense.status, 'reimbursed');
+    // Authoritative amount from the row the manager approved. The client never
+    // supplies a reimbursement amount, and post-approval edits are blocked.
     creditReimbursement(expense.user_id, expense.amount_paise, expense.id, member.userId);
     recordTransition(expense, 'reimbursed', member.userId);
+    return expense.amount_paise;
   });
-  audit(member, 'expense.reimburse', 'expense', id, { amount: expense.amount_paise });
+
+  const expense = assertFound(getExpense(id), 'Expense');
+  audit(member, 'expense.reimburse', 'expense', id, { amount: paidPaise });
 
   await notify(
     expense.user_id,
     'expense.reimbursed',
-    `${formatINR(expense.amount_paise)} added to your wallet`,
+    `${formatINR(paidPaise)} added to your wallet`,
     expense.merchant,
     '/wallet',
   );
-  return assertFound(getExpense(id), 'Expense');
+  return expense;
 }
 
 /** Approves several claims at once. Failures are reported per claim. */
@@ -248,16 +256,19 @@ export async function bulkApprove(member: Member, ids: number[], note: string | 
   const approved: number[] = [];
   const failed: { id: number; error: string }[] = [];
 
-  ids.forEach(async (id) => {
+  // Must await each claim sequentially. `forEach(async …)` returned before any
+  // approval finished, so the UI always saw `approved: []` ("Approved 0 of N")
+  // even when claims had succeeded.
+  for (const id of ids) {
     try {
       await approveExpense(member, id, note);
       approved.push(id);
     } catch (err) {
       failed.push({ id, error: (err as Error).message });
     }
-  });
+  }
 
-  audit(member, 'expense.bulk_approve', 'expense', null, { ids });
+  audit(member, 'expense.bulk_approve', 'expense', null, { ids, approved, failed });
   return { requested: ids.length, approved, failed };
 }
 
