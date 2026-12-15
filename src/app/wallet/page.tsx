@@ -38,6 +38,7 @@ export default function WalletPage() {
   const [stmt, setStmt] = useState<Statement | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(() => {
     api<WalletData>('/api/wallet').then(setData).catch(setError);
@@ -47,12 +48,23 @@ export default function WalletPage() {
   useEffect(load, [load]);
   useEffect(() => {
     api<Statement>(`/api/wallet/statement${qs({ month })}`).then(setStmt).catch(setError);
-  }, [month, data]);
+  }, [month, data?.balancePaise]);
 
   async function loadMore() {
-    if (!data?.ledger.nextCursor) return;
-    const next = await api<WalletData>(`/api/wallet${qs({ cursor: data.ledger.nextCursor })}`);
-    setData({ ...next, ledger: { items: [...data.ledger.items, ...next.ledger.items], nextCursor: next.ledger.nextCursor } });
+    if (!data?.ledger.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await api<WalletData>(`/api/wallet${qs({ cursor: data.ledger.nextCursor })}`);
+      setData((prev) =>
+        prev
+          ? { ...next, ledger: { items: [...prev.ledger.items, ...next.ledger.items], nextCursor: next.ledger.nextCursor } }
+          : next,
+      );
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoadingMore(false);
+    }
   }
 
   function formHandler(path: string, build: (f: FormData) => unknown, done: string) {
@@ -122,6 +134,7 @@ export default function WalletPage() {
           <h2>Withdraw to bank</h2>
           {accounts.length === 0 ? (
             <form
+              key="add-bank"
               className="form-grid"
               onSubmit={formHandler(
                 '/api/wallet/bank-accounts',
@@ -147,6 +160,7 @@ export default function WalletPage() {
             </form>
           ) : (
             <form
+              key="withdraw"
               className="form-grid"
               onSubmit={formHandler(
                 '/api/wallet/withdraw',
@@ -209,8 +223,8 @@ export default function WalletPage() {
           </tbody>
         </table>
         {data?.ledger.nextCursor && (
-          <button className="secondary" style={{ marginTop: 12 }} onClick={loadMore}>
-            Load more
+          <button className="secondary" style={{ marginTop: 12 }} disabled={loadingMore} onClick={loadMore}>
+            {loadingMore ? 'Loading…' : 'Load more'}
           </button>
         )}
       </section>

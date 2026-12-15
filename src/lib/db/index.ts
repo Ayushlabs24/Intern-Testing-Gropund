@@ -18,6 +18,7 @@ function open(): Database.Database {
     timeout: Number(process.env.DB_BUSY_TIMEOUT ?? 5000),
   });
 
+  db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   applySchema(db);
   return db;
@@ -31,7 +32,7 @@ export const db: Database.Database = globalThis.__db ?? (globalThis.__db = open(
 
 export const nowIso = () => new Date().toISOString();
 
-/** Run fn inside a transaction and return its result. */
+/** Run fn inside an IMMEDIATE transaction (serializes writers across processes) and return its result. */
 export function tx<T>(fn: () => T): T {
-  return db.transaction(fn)();
+  return db.transaction(fn).immediate();
 }
