@@ -17,9 +17,13 @@ export const CATEGORY_LIMITS: Partial<Record<Category, number>> = {
 /** Claims must be submitted within this many days of the spend. */
 export const SUBMISSION_WINDOW_DAYS = 90;
 
-/** Reimbursed expenses are locked; everything else can still be corrected. */
+/**
+ * Claims may be edited only as drafts or after rejection. Once submitted (or
+ * approved), corrections go through rejection and resubmission — never by
+ * silently changing the amount the manager already saw.
+ */
 export function isEditable(expense: Pick<Expense, 'status'>): boolean {
-  return expense.status !== 'reimbursed';
+  return expense.status === 'draft' || expense.status === 'rejected';
 }
 
 /** Problems that block submitting this claim. Empty means it can be submitted. */
