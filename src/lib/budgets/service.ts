@@ -49,12 +49,8 @@ const spentStmt = db.prepare(`
 /** Approved spend that counts against `budget` in `month` (YYYY-MM). */
 export function spentAgainst(budget: Pick<Budget, 'team_id' | 'user_id' | 'category'>, month: string): number {
   const { first, last } = monthBounds(month);
-<<<<<<< HEAD
-  return (spentStmt.get({ teamId: budget.team_id, category: budget.category, userId: budget.user_id, first, last }) as { spent: number }).spent;
-=======
   return (spentStmt.get({ teamId: budget.team_id, category: budget.category, userId: budget.user_id, first, last }) as { spent: number })
     .spent;
->>>>>>> fix/chirag-c3
 }
 
 export function withSpend(budget: Budget, month: string): BudgetWithSpend {
