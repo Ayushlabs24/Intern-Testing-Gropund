@@ -4,7 +4,7 @@ import { db, members, seedTeam } from './helpers';
 
 process.env.TEAM_TIMEZONE = 'Asia/Kolkata';
 
-const { nextMonthlyRun, runsBetween } = await import('../src/lib/recurring/schedule');
+const { nextMonthlyRun, nextEligibleRunDates, runsBetween } = await import('../src/lib/recurring/schedule');
 const { todayIn } = await import('../src/lib/core/time');
 const { runDueRecurring } = await import('../src/lib/recurring/service');
 
@@ -77,6 +77,24 @@ describe('monthly recurring schedule dates', () => {
     assert.deepEqual(runsBetween('2026-12-31', '2027-03-31'), [
       '2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31',
     ]);
+  });
+
+  test('preview returns six dates and does not mutate its input schedule', () => {
+    const schedule = { start_on: '2027-01-31', next_run_on: '2027-01-31', end_on: null, pause_until: null, skip_next_run: 0, active: 1 };
+    assert.deepEqual(nextEligibleRunDates(schedule, 6), [
+      '2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31', '2027-06-30',
+    ]);
+    assert.equal(schedule.next_run_on, '2027-01-31');
+  });
+
+  test('preview excludes one pending skip, pause dates and occurrences after end date', () => {
+    const schedule = { start_on: '2027-01-31', next_run_on: '2027-01-31', end_on: '2027-05-31', pause_until: '2027-03-01', skip_next_run: 1, active: 1 };
+    assert.deepEqual(nextEligibleRunDates(schedule, 6), ['2027-04-30', '2027-05-31']);
+  });
+
+  test('preview shows only future eligible dates after overdue dates and skips', () => {
+    const schedule = { start_on: '2027-01-15', next_run_on: '2027-01-15', end_on: null, pause_until: null, skip_next_run: 1, active: 1 };
+    assert.deepEqual(nextEligibleRunDates(schedule, 2, '2027-02-01'), ['2027-02-15', '2027-03-15']);
   });
 });
 

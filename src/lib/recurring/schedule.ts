@@ -21,6 +21,48 @@ export function nextMonthlyRun(from: string, scheduledDay = Number(from.slice(8,
   return runInMonth(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth(), scheduledDay);
 }
 
+/** First occurrence on or after a date, retaining the schedule's anchor day. */
+export function firstMonthlyRunOnOrAfter(date: string, scheduledDay: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  const thisMonth = runInMonth(d.getUTCFullYear(), d.getUTCMonth(), scheduledDay);
+  return thisMonth >= date ? thisMonth : nextMonthlyRun(thisMonth, scheduledDay);
+}
+
+export interface UpcomingSchedule {
+  start_on: string;
+  next_run_on: string;
+  end_on: string | null;
+  pause_until: string | null;
+  skip_next_run: number;
+  active: number;
+}
+
+/** Return eligible scheduled dates without changing the stored schedule. */
+export function nextEligibleRunDates(schedule: UpcomingSchedule, count = 6, today?: string): string[] {
+  if (!schedule.active || count <= 0) return [];
+
+  const scheduledDay = Number(schedule.start_on.slice(8, 10));
+  let runOn = scheduledRunInMonth(schedule.next_run_on, scheduledDay);
+  if (schedule.pause_until && runOn < schedule.pause_until) {
+    runOn = firstMonthlyRunOnOrAfter(schedule.pause_until, scheduledDay);
+  }
+
+  let skipPending = schedule.skip_next_run === 1;
+  const dates: string[] = [];
+  while (dates.length < count && (!schedule.end_on || runOn <= schedule.end_on)) {
+    if (today && runOn < today) {
+      // Overdue dates are due for the daily job, not upcoming preview dates.
+      skipPending = false;
+    } else if (skipPending) {
+      skipPending = false;
+    } else {
+      dates.push(runOn);
+    }
+    runOn = nextMonthlyRun(runOn, scheduledDay);
+  }
+  return dates;
+}
+
 /** Every run date from `from` up to and including `until`. */
 export function runsBetween(from: string, until: string, max = 24): string[] {
   const dates: string[] = [];

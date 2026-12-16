@@ -57,6 +57,30 @@ The Budgets page shows base amount, rollover amount and effective limit. The 80%
 
 # Integrated verification
 
-- `npm test`: 137 passed, 0 failed, 0 skipped across 20 suites.
+- `npm test`: 156 passed, 0 failed, 0 skipped across 21 suites.
 - `npm run typecheck`: passed.
 - `npm run build`: successful; 34/34 static pages generated.
+
+# C-F4 — Better Recurring Expense Controls
+
+## Controls and schedule rules
+
+Recurring expenses support an optional inclusive end date, one pending skip, and a pause-until date. The end date may be set, changed, or cleared. A scheduled run on the end date is allowed; delayed jobs catch up only through that date. Existing series have no end date by default.
+
+Skip is a single persisted flag. Repeated requests while a skip is pending do not queue more skips. The first eligible occurrence is skipped and the existing monthly schedule continues from the original `start_on` day, including after February and year changes.
+
+Pause-until prevents earlier scheduled occurrences from being created, and the job advances over those dates without making catch-up claims. The pause-until date itself is eligible if it matches a scheduled date; otherwise the next original schedule date is eligible. A pending skip stays pending until the first eligible run after the pause. Clearing a pause prevents missed paused dates from being caught up.
+
+The page displays up to six upcoming eligible dates. The preview shares the job's month-end schedule helpers and applies end, pause, skip and active-state rules without changing stored data.
+
+## Data safety and authorization
+
+The migration adds nullable `end_on` and `pause_until`, a default-off `skip_next_run` flag, and a nullable occurrence key on claims. Existing rows keep their data and receive null/default values. A partial unique SQLite index protects non-null occurrence keys without deleting or rewriting historical claims. Before creating a new occurrence, the job also adopts an existing unkeyed recurring claim for the same series and `spent_on` date.
+
+The claim insert and schedule cursor advance run in one SQLite transaction. If advancing the schedule fails, the new claim and its event roll back together. The key is based on recurring-series ID plus the scheduled date, so separate series can still create separate claims on the same date. APIs require a signed-in user and recurring controls are scoped to the owner's current team and account.
+
+## Verification and assumptions
+
+The C-F4 regression tests cover inclusive and removed end dates, invalid ranges, single skips, repeated skip requests, pause and skip interaction, pause date eligibility, no paused catch-up, preview month-end and year boundaries, read-only preview, ownership checks, overlapping runs, migration of existing rows, and transaction rollback/retry. The existing C-2 schedule tests still cover leap and non-leap February and restoration of the original day after shorter months.
+
+Assumptions: the end date is inclusive; the pause-until date itself is eligible when scheduled; repeated skip requests maintain one pending skip; manual pause/resume keeps the existing behavior, while pause-until explicitly drops dates missed during its period. Historical claims are retained, even if a user later moves an end date earlier.

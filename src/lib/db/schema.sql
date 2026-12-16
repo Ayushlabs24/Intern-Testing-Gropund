@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS expenses (
                    CHECK (status IN ('draft', 'submitted', 'approved', 'rejected', 'reimbursed')),
   source           TEXT NOT NULL DEFAULT 'app',
   recurring_id     INTEGER,
+  recurring_occurrence_key TEXT,
   submitted_at     TEXT,
   decided_by       INTEGER REFERENCES users(id),
   decided_at       TEXT,
@@ -153,6 +154,9 @@ CREATE TABLE IF NOT EXISTS recurring_expenses (
   description     TEXT NOT NULL DEFAULT '',
   start_on        TEXT NOT NULL,
   next_run_on     TEXT NOT NULL,
+  end_on          TEXT,
+  pause_until     TEXT,
+  skip_next_run   INTEGER NOT NULL DEFAULT 0 CHECK (skip_next_run IN (0, 1)),
   active          INTEGER NOT NULL DEFAULT 1,
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );

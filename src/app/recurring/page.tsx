@@ -15,8 +15,13 @@ interface Recurring {
   description: string;
   start_on: string;
   next_run_on: string;
+  end_on: string | null;
+  pause_until: string | null;
+  skip_next_run: number;
   active: number;
   schedule: string;
+  displayStatus: string;
+  nextRunDates: string[];
 }
 
 export default function RecurringPage() {
@@ -41,6 +46,7 @@ export default function RecurringPage() {
         merchant: f.get('merchant'),
         description: f.get('description') || undefined,
         startOn: f.get('startOn'),
+        endOn: f.get('endOn') || undefined,
       });
       formEl.reset();
       load();
@@ -70,6 +76,7 @@ export default function RecurringPage() {
                 <th>Category</th>
                 <th>Schedule</th>
                 <th>Next run</th>
+                <th>Upcoming runs</th>
                 <th className="num">Amount</th>
                 <th />
               </tr>
@@ -83,11 +90,21 @@ export default function RecurringPage() {
                   </td>
                   <td>{r.category}</td>
                   <td>{r.schedule}</td>
-                  <td>{r.active ? formatDate(r.next_run_on) : <span className="tag">paused</span>}</td>
+                  <td>{r.active ? formatDate(r.next_run_on) : <span className="tag">paused</span>}<div className="muted small">{r.displayStatus}</div></td>
+                  <td className="small">{r.nextRunDates.length ? r.nextRunDates.map(formatDate).join(', ') : 'No upcoming runs'}</td>
                   <td className="num">
                     {r.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} {r.currency}
                   </td>
                   <td className="right">
+                    <label className="small">End date
+                      <input aria-label={`End date for ${r.merchant}`} type="date" value={r.end_on ?? ''} onChange={(e) => patch(`/api/recurring/${r.id}`, { endOn: e.target.value || null }).then(load).catch(setError)} />
+                    </label>
+                    <label className="small">Pause until
+                      <input aria-label={`Pause until for ${r.merchant}`} type="date" value={r.pause_until ?? ''} onChange={(e) => patch(`/api/recurring/${r.id}`, { pauseUntil: e.target.value || null }).then(load).catch(setError)} />
+                    </label>
+                    <button className="ghost small" disabled={Boolean(r.skip_next_run)} onClick={() => patch(`/api/recurring/${r.id}`, { skipNextRun: true }).then(load).catch(setError)}>
+                      {r.skip_next_run ? 'Skip pending' : 'Skip next run'}
+                    </button>
                     <button className="ghost small" onClick={() => patch(`/api/recurring/${r.id}`, { active: !r.active }).then(load).catch(setError)}>
                       {r.active ? 'Pause' : 'Resume'}
                     </button>
@@ -132,6 +149,10 @@ export default function RecurringPage() {
           <label>
             First run
             <input name="startOn" type="date" required defaultValue={todayLocal()} />
+          </label>
+          <label>
+            End date (optional)
+            <input name="endOn" type="date" />
           </label>
           <label>
             Description
