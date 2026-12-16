@@ -1,5 +1,5 @@
 import { db } from '../db';
-import { formatINR, percentOf } from '../core/money';
+import { formatINR } from '../core/money';
 import { notify } from '../notifications/service';
 import { teamApproverIds } from '../teams/service';
 import type { Expense } from '../expenses/types';
@@ -28,11 +28,10 @@ export async function evaluateBudgetAlerts(
   for (const budget of budgetsFor(expense.team_id, expense.user_id, expense.category)) {
     const after = spentAgainst(budget, month);
     const before = after - expense.amount_paise;
-    const pctBefore = percentOf(before, budget.amount_paise);
-    const pctAfter = percentOf(after, budget.amount_paise);
 
     for (const threshold of THRESHOLDS) {
-      const crossed = pctBefore < threshold && pctAfter > threshold;
+      const target = budget.amount_paise * threshold;
+      const crossed = before * 100 < target && after * 100 >= target;
       if (!crossed || alreadyAlertedStmt.get(budget.id, month, threshold)) continue;
 
       insertAlertStmt.run(budget.id, month, threshold, after);
