@@ -7,7 +7,7 @@ import { todayIn } from '../core/time';
 import { parse, v } from '../core/validate';
 import { db } from '../db';
 import { createExpense } from '../expenses/service';
-import { describeSchedule, nextMonthlyRun } from './schedule';
+import { describeSchedule, nextMonthlyRun, scheduledRunInMonth } from './schedule';
 
 export interface Recurring {
   id: number;
@@ -94,7 +94,10 @@ export async function runDueRecurring(today = todayIn()) {
       continue;
     }
 
-    let runOn = r.next_run_on;
+    const scheduledDay = Number(r.start_on.slice(8, 10));
+    let runOn = scheduledRunInMonth(r.next_run_on, scheduledDay);
+    if (runOn !== r.next_run_on) advanceStmt.run(runOn, r.id);
+    if (runOn > today) continue;
     while (runOn <= today) {
       try {
         const expense = await createExpense(
@@ -115,7 +118,7 @@ export async function runDueRecurring(today = todayIn()) {
         failed.push({ recurringId: r.id, error: (err as Error).message });
         break;
       }
-      runOn = nextMonthlyRun(runOn);
+      runOn = nextMonthlyRun(runOn, scheduledDay);
       advanceStmt.run(runOn, r.id);
     }
   }
