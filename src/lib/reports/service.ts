@@ -60,7 +60,7 @@ const topCategoriesStmt = db.prepare(`
     AND e.spent_on BETWEEN @from AND @to
     AND (@userId IS NULL OR e.user_id = @userId)
   GROUP BY e.category
-  ORDER BY total DESC
+  ORDER BY SUM(e.amount_paise) DESC, e.category ASC
   LIMIT @limit
 `);
 

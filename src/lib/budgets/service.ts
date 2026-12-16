@@ -4,7 +4,7 @@ import { loadMember, type Member } from '../auth/session';
 import { CATEGORIES, type Category } from '../core/constants';
 import { notFound } from '../core/errors';
 import { percentOf, toPaise } from '../core/money';
-import { currentMonth } from '../core/time';
+import { currentMonth, monthBounds } from '../core/time';
 import { parse, v } from '../core/validate';
 import { db } from '../db';
 
@@ -43,12 +43,13 @@ const spentStmt = db.prepare(`
     AND category = @category
     AND status IN ('approved', 'reimbursed')
     AND (@userId IS NULL OR user_id = @userId)
-    AND strftime('%Y-%m', created_at) = @month
+    AND spent_on BETWEEN @first AND @last
 `);
 
 /** Approved spend that counts against `budget` in `month` (YYYY-MM). */
 export function spentAgainst(budget: Pick<Budget, 'team_id' | 'user_id' | 'category'>, month: string): number {
-  return (spentStmt.get({ teamId: budget.team_id, category: budget.category, userId: budget.user_id, month }) as { spent: number })
+  const { first, last } = monthBounds(month);
+  return (spentStmt.get({ teamId: budget.team_id, category: budget.category, userId: budget.user_id, first, last }) as { spent: number })
     .spent;
 }
 
