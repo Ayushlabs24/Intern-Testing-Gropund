@@ -64,7 +64,10 @@ draft ──submit──▶ submitted ──approve──▶ approved ──reim
 
 - A budget is a monthly limit for one category, either for the whole team or for one person.
 - Spend counted against a budget is the total of approved and reimbursed claims whose spend date falls in that month, in the team's timezone (`TEAM_TIMEZONE`, default Asia/Kolkata).
-- Alerts fire when approved spend reaches 80% and 100% of the budget.
+- Budget rollover is off by default. Admins and owners can schedule it on or off for a budget; setting changes take effect at the start of the next team calendar month.
+- When rollover is on, the prior month's unused base amount is added to the current base limit. Prior overspend subtracts from the current limit. The adjustment is bounded between minus one base amount and plus one base amount, and the effective limit cannot be below zero. A prior month's rollover is excluded from the next month's calculation, so unused rollover does not compound.
+- The current schema stores one base amount per budget rather than monthly amount history. That stored amount is used as the base for both the current and prior month. If the effective limit is zero, the UI shows over-budget status once there is spending, and both threshold alerts fire on the first positive spend.
+- Alerts fire when approved spend reaches 80% and 100% of the effective limit (base amount plus or minus rollover, when enabled).
 - Each threshold alerts **at most once** per budget per month.
 - Admins and owners, plus the person for a personal budget, are notified.
 

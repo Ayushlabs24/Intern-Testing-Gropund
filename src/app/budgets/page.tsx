@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { isAdmin, useMe } from '@/components/AppShell';
 import { Empty, ErrorBox, Money, MonthPicker, ProgressBar } from '@/components/ui';
-import { api, del, post, qs } from '@/lib/client/api';
+import { api, del, patch, post, qs } from '@/lib/client/api';
 import { formatDateTime, thisMonth } from '@/lib/client/format';
 import { CATEGORIES } from '@/lib/core/constants';
 import type { BudgetWithSpend } from '@/lib/budgets/service';
@@ -24,6 +24,7 @@ export default function BudgetsPage() {
   const [budgets, setBudgets] = useState<BudgetWithSpend[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [members, setMembers] = useState<{ userId: number; name: string }[]>([]);
+  const [updatingRollover, setUpdatingRollover] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   const load = useCallback(() => {
@@ -54,6 +55,19 @@ export default function BudgetsPage() {
     }
   }
 
+  async function toggleRollover(budget: BudgetWithSpend, enabled: boolean) {
+    setError(null);
+    setUpdatingRollover(budget.id);
+    try {
+      await patch(`/api/budgets/${budget.id}`, { enabled });
+      load();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setUpdatingRollover(null);
+    }
+  }
+
   const team = budgets.filter((b) => b.user_id === null);
   const personal = budgets.filter((b) => b.user_id !== null);
 
@@ -68,9 +82,11 @@ export default function BudgetsPage() {
             {rows[0].user_id !== null && <th>Person</th>}
             <th style={{ width: '35%' }}>Progress</th>
             <th className="num">Spent</th>
-            <th className="num">Budget</th>
+            <th className="num">Base</th>
+            <th className="num">Rollover</th>
+            <th className="num">Effective limit</th>
             <th className="num">Left</th>
-            {isAdmin(me) && <th />}
+            {isAdmin(me) && <th>Rollover setting</th>}
           </tr>
         </thead>
         <tbody>
@@ -84,11 +100,24 @@ export default function BudgetsPage() {
               </td>
               <td className="num"><Money paise={b.spentPaise} /></td>
               <td className="num"><Money paise={b.amount_paise} /></td>
+              <td className="num"><Money paise={b.rolloverAmountPaise} /></td>
+              <td className="num"><Money paise={b.effectiveLimitPaise} /></td>
               <td className="num" style={{ color: b.remainingPaise < 0 ? 'var(--danger)' : undefined }}>
                 <Money paise={b.remainingPaise} />
               </td>
               {isAdmin(me) && (
-                <td className="right">
+                <td>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={b.rolloverSettingEnabled}
+                      disabled={updatingRollover === b.id}
+                      onChange={(event) => toggleRollover(b, event.target.checked)}
+                    />{' '}
+                    {b.rolloverEffectiveMonth
+                      ? `${b.rolloverSettingEnabled ? 'On' : 'Off'} from ${b.rolloverEffectiveMonth}`
+                      : 'Off'}
+                  </label>
                   <button className="ghost small" onClick={() => del(`/api/budgets/${b.id}`).then(load).catch(setError)}>
                     Remove
                   </button>
