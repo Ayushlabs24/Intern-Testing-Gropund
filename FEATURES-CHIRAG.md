@@ -1,0 +1,52 @@
+# C-F2 — Report CSV Export
+
+## What the export contains
+
+The Reports page has an **Export CSV** button for its selected month. The downloaded `ledgerly-report-YYYY-MM.csv` contains:
+
+1. **Spend by category** — category, claim count and total amount.
+2. **Spend by person** — person, claim count and total amount. This section is included only for admins and owners.
+
+Both sections include a total row. Amounts are formatted from integer paise as plain rupee numbers with two decimal places, no currency symbol and no thousands separators. The CSV uses approved and reimbursed claims by `spent_on`; submitted, draft and rejected claims are not included.
+
+## What “opens safely” means
+
+Names and other text are quoted and their embedded double quotes are escaped, so commas and line breaks stay inside their cell. Text beginning with `=`, `+`, `-` or `@` is prefixed with an apostrophe. The same protection applies when formula text is preceded by whitespace, tabs, control characters or Unicode format characters. This prevents Excel and Google Sheets from interpreting untrusted text as a spreadsheet formula when opening the CSV. The report’s trusted numeric amounts are left as numeric cells so spreadsheet totals continue to work.
+
+The file is UTF-8 with a BOM for spreadsheet compatibility and uses CRLF record endings. The export includes summarized report fields only; it does not export merchant names or claim descriptions.
+
+## Authorization and totals
+
+The export route requires a signed-in member. It calls the existing report calculations, which scope members to their own claims and admins/owners to their team. Person-level rows are included only for team-scoped reports. Month validation uses `YYYY-MM`; the server’s default month uses `TEAM_TIMEZONE`.
+
+Category totals and report totals come from `monthlySummary()`. Person rows use `memberBreakdown()`. Counts and amounts remain integer paise until CSV formatting, and automated tests compare the section totals against the report-service totals.
+
+## Testing
+
+The CSV export tests cover admin, owner and member output; anonymous and invalid-month responses; team scoping; status and spend-date filters; totals; empty months; month/year and leap-year boundaries; timestamp crossings; output headers; numeric formatting; Unicode and multiline text; and spreadsheet formula-injection attempts.
+
+## Verification
+
+- `npm test`: 120 passed, 0 failed, 0 skipped across 19 suites.
+- `npm run typecheck`: passed.
+- `npm run build`: successful; 33/33 static pages generated.
+
+# C-F3 — Year-over-Year Spending Comparison
+
+## What the comparison shows
+
+The Reports page compares the selected calendar month with the same month in the prior year. It shows category spending for both periods, the paise-based amount difference, and percentage change, plus an overall total row. Categories with spending in either period are included. Positive current spend after a zero prior-year baseline displays **new**; zero current spend after positive prior-year spend displays **-100%**. When both overall totals are zero, the total percentage displays **0%**.
+
+## Calculation and permissions
+
+`GET /api/reports/yoy?month=YYYY-MM` validates the month and defaults an omitted month using `TEAM_TIMEZONE`. The report service derives the previous year by calendar year and uses independent `monthBounds()` for both periods. SQL groups by the stable stored category value and sums integer `amount_paise` for approved and reimbursed claims selected by `spent_on`. Categories are sorted by current spend descending, then category name ascending. The total percentage is computed from the two overall totals, not averaged from category percentages.
+
+The query uses the same role scope as other reports: members see their own claims, and admins and owners see their team. Team id is included in the SQL filter. A request runs one session lookup query and one aggregate report query, regardless of category count.
+
+## Verification
+
+The C-F3 tests cover comparison math and zero baselines; category union and sorting; claim statuses and spend dates; team/member scopes; month validation and defaults; December and February boundaries; and the actual SQL query count.
+
+- Full `npm test`: 120 passed, 0 failed, 0 skipped across 19 suites; C-F3: 16 passed.
+- `npm run typecheck`: passed.
+- `npm run build`: successful; 34/34 static pages generated.
