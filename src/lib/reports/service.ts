@@ -77,12 +77,14 @@ export function topCategories(member: Member, from: string, to: string, limit = 
 
 const byMemberStmt = db.prepare(`
   SELECT u.id AS userId, u.name, COUNT(e.id) AS count, COALESCE(SUM(e.amount_paise), 0) AS totalPaise
-  FROM team_members m
-  JOIN users u ON u.id = m.user_id
-  LEFT JOIN expenses e ON e.user_id = u.id AND ${COUNTED} AND e.spent_on BETWEEN @first AND @last
-  WHERE m.team_id = @teamId
+  FROM users u
+  LEFT JOIN expenses e ON e.user_id = u.id AND e.team_id = @teamId AND ${COUNTED}
+    AND e.spent_on BETWEEN @first AND @last
+  WHERE EXISTS (
+    SELECT 1 FROM team_members m WHERE m.team_id = @teamId AND m.user_id = u.id
+  ) OR e.id IS NOT NULL
   GROUP BY u.id
-  ORDER BY totalPaise DESC
+  ORDER BY totalPaise DESC, u.name ASC
 `);
 
 export function memberBreakdown(member: Member, month: string) {

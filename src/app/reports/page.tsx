@@ -3,8 +3,7 @@
 import { useEffect, useState } from 'react';
 import { isAdmin, useMe } from '@/components/AppShell';
 import { ErrorBox, Money, MonthPicker, Stat } from '@/components/ui';
-import { api, qs } from '@/lib/client/api';
-import { thisMonth } from '@/lib/client/format';
+import { api, fetchWithRetry, qs } from '@/lib/client/api';
 import { formatINRCompact } from '@/lib/core/money';
 
 interface Monthly {
@@ -27,31 +26,64 @@ function monthRange(month: string) {
 
 export default function ReportsPage() {
   const { me } = useMe();
-  const [month, setMonth] = useState(thisMonth());
-  const [range, setRange] = useState(() => monthRange(thisMonth()));
+  const [month, setMonth] = useState<string | null>(null);
+  const [range, setRange] = useState({ from: '', to: '' });
   const [monthly, setMonthly] = useState<Monthly | null>(null);
   const [top, setTop] = useState<Top[]>([]);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [trend, setTrend] = useState<TrendRow[]>([]);
   const [error, setError] = useState<unknown>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
+    const monthQuery = month === null ? '' : qs({ month });
     Promise.all([
-      api<Monthly>(`/api/reports/monthly${qs({ month })}`),
-      api<MemberRow[]>(`/api/reports/members${qs({ month })}`),
-      api<TrendRow[]>(`/api/reports/trend${qs({ month })}`),
+      api<Monthly>(`/api/reports/monthly${monthQuery}`),
+      api<MemberRow[]>(`/api/reports/members${monthQuery}`),
+      api<TrendRow[]>(`/api/reports/trend${monthQuery}`),
     ])
       .then(([m, mem, t]) => {
         setMonthly(m);
         setMembers(mem);
         setTrend(t);
+        if (month === null) {
+          setMonth(m.month);
+          setRange(monthRange(m.month));
+        }
       })
       .catch(setError);
   }, [month]);
 
   useEffect(() => {
+    if (!range.from || !range.to) return;
     api<Top[]>(`/api/reports/top-categories${qs({ ...range, limit: 5 })}`).then(setTop).catch(setError);
   }, [range]);
+
+  async function exportCsv() {
+    if (month === null) return;
+    setError(null);
+    setExporting(true);
+    try {
+      const response = await fetchWithRetry(`/api/reports/export${qs({ month })}`);
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error ?? `CSV download failed (${response.status})`);
+      }
+
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ledgerly-report-${month}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const maxTrend = Math.max(1, ...trend.map((t) => t.totalPaise));
 
@@ -59,13 +91,18 @@ export default function ReportsPage() {
     <>
       <div className="page-head">
         <h1>Reports</h1>
-        <MonthPicker
-          value={month}
-          onChange={(m) => {
-            setMonth(m);
-            setRange(monthRange(m));
-          }}
-        />
+        <button className="ghost" onClick={exportCsv} disabled={month === null || exporting}>
+          {exporting ? 'Preparing CSV…' : 'Export CSV'}
+        </button>
+        {month !== null && (
+          <MonthPicker
+            value={month}
+            onChange={(m) => {
+              setMonth(m);
+              setRange(monthRange(m));
+            }}
+          />
+        )}
       </div>
       <ErrorBox error={error} />
 

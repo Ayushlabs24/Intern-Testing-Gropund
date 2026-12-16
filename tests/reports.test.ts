@@ -4,7 +4,7 @@ import { db, members, seedTeam } from './helpers';
 import type { Category } from '../src/lib/core/constants';
 import type { Member } from '../src/lib/auth/session';
 
-const { topCategories } = await import('../src/lib/reports/service');
+const { memberBreakdown, monthlySummary, topCategories } = await import('../src/lib/reports/service');
 
 before(seedTeam);
 beforeEach(() => db.exec('DELETE FROM expense_events; DELETE FROM expenses'));
@@ -154,6 +154,33 @@ describe('top category reports', () => {
     assert.deepEqual(result(members.admin).map((row) => row.category), ['Food', 'Travel']);
     assert.deepEqual(result(members.owner).map((row) => row.category), ['Food', 'Travel']);
     assert.deepEqual(result(members.outsider).map((row) => [row.category, row.total]), [['Travel', '9000.00']]);
+  });
+
+  test('person breakdown filters expenses by team as well as member', () => {
+    addClaim({ category: 'Travel', amountPaise: 50_000, teamId: 1, userId: members.m3.userId });
+    // Simulate an invalid or historical row whose team_id does not match the user's current team.
+    addClaim({ category: 'Travel', amountPaise: 900_000, teamId: 2, userId: members.m3.userId });
+
+    const person = memberBreakdown(members.admin, '2026-12').find((row) => row.userId === members.m3.userId);
+
+    assert.deepEqual(person && { count: person.count, totalPaise: person.totalPaise }, { count: 1, totalPaise: 50_000 });
+    assert.equal(monthlySummary(members.admin, '2026-12').totalPaise, 50_000);
+  });
+
+  test('person breakdown retains historical spend for a removed team member', () => {
+    addClaim({ category: 'Travel', amountPaise: 50_000, teamId: 1, userId: members.m3.userId });
+    db.prepare('DELETE FROM team_members WHERE user_id = ?').run(members.m3.userId);
+
+    try {
+      const summary = monthlySummary(members.admin, '2026-12');
+      const people = memberBreakdown(members.admin, '2026-12');
+      const formerMember = people.find((row) => row.userId === members.m3.userId);
+
+      assert.deepEqual(formerMember && { count: formerMember.count, totalPaise: formerMember.totalPaise }, { count: 1, totalPaise: 50_000 });
+      assert.equal(people.reduce((sum, row) => sum + row.totalPaise, 0), summary.totalPaise);
+    } finally {
+      db.prepare("INSERT INTO team_members (user_id, team_id, role) VALUES (?, ?, 'member')").run(members.m3.userId, members.m3.teamId);
+    }
   });
 
   test('applies the result limit after choosing the highest-spending categories', () => {
