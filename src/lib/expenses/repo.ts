@@ -27,12 +27,12 @@ export function getExpense(id: number): Expense | undefined {
 
 const insertStmt = db.prepare(`
   INSERT INTO expenses (team_id, user_id, amount_paise, original_amount, currency, fx_rate, category,
-                        merchant, description, spent_on, status, source, recurring_id, created_at, updated_at)
+                        merchant, description, spent_on, status, source, recurring_id, recurring_occurrence_key, created_at, updated_at)
   VALUES (@teamId, @userId, @amountPaise, @originalAmount, @currency, @fxRate, @category,
-          @merchant, @description, @spentOn, 'draft', @source, @recurringId, @now, @now)
+          @merchant, @description, @spentOn, 'draft', @source, @recurringId, @occurrenceKey, @now, @now)
 `);
 
-export function insertExpense(row: {
+type ExpenseInsert = {
   teamId: number;
   userId: number;
   amountPaise: number;
@@ -45,9 +45,48 @@ export function insertExpense(row: {
   spentOn: string;
   source?: 'app' | 'recurring' | 'import';
   recurringId?: number | null;
-}): number {
-  const info = insertStmt.run({ source: 'app', recurringId: null, ...row, now: nowIso() });
+  occurrenceKey?: string | null;
+};
+
+export function insertExpense(row: ExpenseInsert): number {
+  const info = insertStmt.run({ source: 'app', recurringId: null, occurrenceKey: null, ...row, now: nowIso() });
   return Number(info.lastInsertRowid);
+}
+
+const insertRecurringStmt = db.prepare(`
+  INSERT INTO expenses (team_id, user_id, amount_paise, original_amount, currency, fx_rate, category,
+                        merchant, description, spent_on, status, source, recurring_id, recurring_occurrence_key, created_at, updated_at)
+  VALUES (@teamId, @userId, @amountPaise, @originalAmount, @currency, @fxRate, @category,
+          @merchant, @description, @spentOn, 'draft', 'recurring', @recurringId, @occurrenceKey, @now, @now)
+  ON CONFLICT(recurring_occurrence_key) WHERE recurring_occurrence_key IS NOT NULL DO NOTHING
+  RETURNING id
+`);
+const recurringByOccurrenceStmt = db.prepare('SELECT id FROM expenses WHERE recurring_occurrence_key = ?');
+const recurringByDateStmt = db.prepare(`
+  SELECT id, recurring_occurrence_key AS occurrenceKey
+  FROM expenses WHERE recurring_id = ? AND spent_on = ? ORDER BY id LIMIT 1
+`);
+const setOccurrenceKeyStmt = db.prepare(`
+  UPDATE expenses SET recurring_occurrence_key = ? WHERE id = ? AND recurring_occurrence_key IS NULL
+`);
+
+/** Insert one scheduled occurrence, adopting an unkeyed historical claim if present. */
+export function insertRecurringExpense(row: ExpenseInsert & { recurringId: number; occurrenceKey: string }): { id: number; created: boolean } {
+  const alreadyKeyed = recurringByOccurrenceStmt.get(row.occurrenceKey) as { id: number } | undefined;
+  if (alreadyKeyed) return { id: alreadyKeyed.id, created: false };
+
+  const historical = recurringByDateStmt.get(row.recurringId, row.spentOn) as { id: number; occurrenceKey: string | null } | undefined;
+  if (historical) {
+    if (historical.occurrenceKey === null) setOccurrenceKeyStmt.run(row.occurrenceKey, historical.id);
+    return { id: historical.id, created: false };
+  }
+
+  const inserted = insertRecurringStmt.get({ ...row, now: nowIso() }) as { id: number } | undefined;
+  if (inserted) return { id: inserted.id, created: true };
+
+  const existing = recurringByOccurrenceStmt.get(row.occurrenceKey) as { id: number } | undefined;
+  if (existing) return { id: existing.id, created: false };
+  throw new Error('Recurring occurrence could not be inserted or found');
 }
 
 const EDITABLE_COLUMNS = ['amount_paise', 'original_amount', 'currency', 'fx_rate', 'category', 'merchant', 'description', 'spent_on'] as const;

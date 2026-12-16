@@ -64,7 +64,10 @@ draft ──submit──▶ submitted ──approve──▶ approved ──reim
 
 - A budget is a monthly limit for one category, either for the whole team or for one person.
 - Spend counted against a budget is the total of approved and reimbursed claims whose spend date falls in that month, in the team's timezone (`TEAM_TIMEZONE`, default Asia/Kolkata).
-- Alerts fire when approved spend reaches 80% and 100% of the budget.
+- Budget rollover is off by default. Admins and owners can schedule it on or off for a budget; setting changes take effect at the start of the next team calendar month.
+- When rollover is on, the prior month's unused base amount is added to the current base limit. Prior overspend subtracts from the current limit. The adjustment is bounded between minus one base amount and plus one base amount, and the effective limit cannot be below zero. A prior month's rollover is excluded from the next month's calculation, so unused rollover does not compound.
+- The current schema stores one base amount per budget rather than monthly amount history. That stored amount is used as the base for both the current and prior month. If the effective limit is zero, the UI shows over-budget status once there is spending, and both threshold alerts fire on the first positive spend.
+- Alerts fire when approved spend reaches 80% and 100% of the effective limit (base amount plus or minus rollover, when enabled).
 - Each threshold alerts **at most once** per budget per month.
 - Admins and owners, plus the person for a personal budget, are notified.
 
@@ -74,6 +77,11 @@ draft ──submit──▶ submitted ──approve──▶ approved ──reim
 - Every calendar month gets exactly one run, as close as possible to the day of the month of the first run.
 - If the job didn't run for a while, it catches up by creating one claim for each missed run date.
 - A paused series creates nothing until it's resumed.
+- An optional end date is inclusive: a run scheduled on that date is allowed, and later dates are never created. A delayed job may catch up missed dates through the end date, but never after it.
+- “Skip next run” marks one occurrence pending. The first occurrence eligible after any active pause is skipped, then normal monthly scheduling continues from the original `start_on` day. Repeating the action while a skip is pending leaves one skip pending; it does not queue more.
+- “Pause until” prevents runs scheduled before that date from being created and those paused dates are not caught up. The pause-until date itself is eligible if it is a scheduled date; otherwise the next original schedule date after it is eligible. A pending skip remains pending through a pause and applies to the next eligible occurrence after the pause.
+- The six-date preview shows the next eligible future dates, excluding paused and skipped occurrences and dates after the inclusive end date. It does not advance the stored schedule.
+- The daily job identifies an occurrence by recurring-series ID and scheduled date. Database uniqueness and a transaction covering both claim creation and schedule advancement prevent duplicate claims on retries or overlapping runs.
 
 ## 6. Reports
 

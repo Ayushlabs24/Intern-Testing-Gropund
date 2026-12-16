@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS expenses (
                    CHECK (status IN ('draft', 'submitted', 'approved', 'rejected', 'reimbursed')),
   source           TEXT NOT NULL DEFAULT 'app',
   recurring_id     INTEGER,
+  recurring_occurrence_key TEXT,
   submitted_at     TEXT,
   decided_by       INTEGER REFERENCES users(id),
   decided_at       TEXT,
@@ -116,6 +117,23 @@ CREATE TABLE IF NOT EXISTS budgets (
   UNIQUE (team_id, user_id, category)
 );
 
+-- Rollover setting changes apply from a calendar month, preserving prior settings.
+CREATE TABLE IF NOT EXISTS budget_rollover_settings (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  budget_id       INTEGER NOT NULL REFERENCES budgets(id) ON DELETE CASCADE,
+  enabled         INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  effective_month TEXT NOT NULL CHECK (
+    length(effective_month) = 7
+    AND substr(effective_month, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
+    AND substr(effective_month, 5, 1) = '-'
+    AND substr(effective_month, 6, 2) BETWEEN '01' AND '12'
+  ),
+  changed_by      INTEGER NOT NULL REFERENCES users(id),
+  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE (budget_id, effective_month)
+);
+CREATE INDEX IF NOT EXISTS idx_budget_rollover_month ON budget_rollover_settings(budget_id, effective_month DESC);
+
 CREATE TABLE IF NOT EXISTS budget_alerts (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   budget_id    INTEGER NOT NULL REFERENCES budgets(id),
@@ -136,6 +154,9 @@ CREATE TABLE IF NOT EXISTS recurring_expenses (
   description     TEXT NOT NULL DEFAULT '',
   start_on        TEXT NOT NULL,
   next_run_on     TEXT NOT NULL,
+  end_on          TEXT,
+  pause_until     TEXT,
+  skip_next_run   INTEGER NOT NULL DEFAULT 0 CHECK (skip_next_run IN (0, 1)),
   active          INTEGER NOT NULL DEFAULT 1,
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
