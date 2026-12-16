@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { isAdmin, useMe } from '@/components/AppShell';
-import { ErrorBox, Money, MonthPicker, Stat } from '@/components/ui';
+import { Empty, ErrorBox, Money, MonthPicker, Stat } from '@/components/ui';
 import { api, fetchWithRetry, qs } from '@/lib/client/api';
 import { formatINRCompact } from '@/lib/core/money';
 
@@ -17,6 +17,25 @@ interface Monthly {
 interface Top { category: string; total: string; count: number; people: number }
 interface MemberRow { userId: number; name: string; count: number; totalPaise: number }
 interface TrendRow { month: string; totalPaise: number; count: number }
+interface YearOverYearRow {
+  category: string;
+  previousPaise: number;
+  currentPaise: number;
+  changePaise: number;
+  percentageChange: number | 'new';
+}
+interface YearOverYearReport {
+  month: string;
+  previousMonth: string;
+  categories: YearOverYearRow[];
+  total: Omit<YearOverYearRow, 'category'>;
+}
+
+function percentageLabel(value: number | 'new') {
+  if (value === 'new') return 'new';
+  const amount = Number.isInteger(value) ? String(Math.abs(value)) : Math.abs(value).toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  return `${value > 0 ? '+' : value < 0 ? '-' : ''}${amount}%`;
+}
 
 function monthRange(month: string) {
   const [y, m] = month.split('-').map(Number);
@@ -32,6 +51,9 @@ export default function ReportsPage() {
   const [top, setTop] = useState<Top[]>([]);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [trend, setTrend] = useState<TrendRow[]>([]);
+  const [yearOverYear, setYearOverYear] = useState<YearOverYearReport | null>(null);
+  const [yearOverYearLoading, setYearOverYearLoading] = useState(false);
+  const [yearOverYearError, setYearOverYearError] = useState<{ month: string; error: unknown } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [exporting, setExporting] = useState(false);
 
@@ -52,6 +74,25 @@ export default function ReportsPage() {
         }
       })
       .catch(setError);
+  }, [month]);
+
+  useEffect(() => {
+    if (month === null) return;
+    const controller = new AbortController();
+    let active = true;
+    setYearOverYear(null);
+    setYearOverYearError(null);
+    setYearOverYearLoading(true);
+
+    api<YearOverYearReport>(`/api/reports/yoy${qs({ month })}`, { signal: controller.signal })
+      .then((result) => { if (active) setYearOverYear(result); })
+      .catch((err) => { if (active && !controller.signal.aborted) setYearOverYearError({ month, error: err }); })
+      .finally(() => { if (active) setYearOverYearLoading(false); });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [month]);
 
   useEffect(() => {
@@ -86,6 +127,9 @@ export default function ReportsPage() {
   }
 
   const maxTrend = Math.max(1, ...trend.map((t) => t.totalPaise));
+  const currentYearOverYear = yearOverYear?.month === month ? yearOverYear : null;
+  const currentYearOverYearError = yearOverYearError?.month === month ? yearOverYearError.error : null;
+  const comparisonLoading = month === null || yearOverYearLoading || (!currentYearOverYear && !currentYearOverYearError);
 
   return (
     <>
@@ -139,6 +183,46 @@ export default function ReportsPage() {
               ))}
             </tbody>
           </table>
+        </section>
+
+        <section className="card">
+          <h2>Year over year</h2>
+          <p className="muted small">
+            {currentYearOverYear ? `${currentYearOverYear.month} compared with ${currentYearOverYear.previousMonth}` : 'Same calendar month as last year'}
+          </p>
+          {comparisonLoading ? <Empty>Loading comparison…</Empty> : currentYearOverYearError ? <ErrorBox error={currentYearOverYearError} /> : currentYearOverYear && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th className="num">Previous year</th>
+                  <th className="num">Selected year</th>
+                  <th className="num">Change</th>
+                  <th className="num">Change %</th>
+                </tr>
+              </thead>
+              <tbody>
+                {currentYearOverYear.categories.length === 0 ? (
+                  <tr><td colSpan={5} className="muted">No approved or reimbursed spending in either month.</td></tr>
+                ) : currentYearOverYear.categories.map((row) => (
+                  <tr key={row.category}>
+                    <td>{row.category}</td>
+                    <td className="num"><Money paise={row.previousPaise} /></td>
+                    <td className="num"><Money paise={row.currentPaise} /></td>
+                    <td className="num">{row.changePaise > 0 ? '+' : row.changePaise < 0 ? '−' : ''}<Money paise={Math.abs(row.changePaise)} /></td>
+                    <td className="num">{percentageLabel(row.percentageChange)}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <th>Total</th>
+                  <th className="num"><Money paise={currentYearOverYear.total.previousPaise} /></th>
+                  <th className="num"><Money paise={currentYearOverYear.total.currentPaise} /></th>
+                  <th className="num">{currentYearOverYear.total.changePaise > 0 ? '+' : currentYearOverYear.total.changePaise < 0 ? '−' : ''}<Money paise={Math.abs(currentYearOverYear.total.changePaise)} /></th>
+                  <th className="num">{percentageLabel(currentYearOverYear.total.percentageChange)}</th>
+                </tr>
+              </tbody>
+            </table>
+          )}
         </section>
 
         <section className="card">

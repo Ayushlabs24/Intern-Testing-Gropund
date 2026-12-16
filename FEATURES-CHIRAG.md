@@ -27,6 +27,26 @@ The CSV export tests cover admin, owner and member output; anonymous and invalid
 
 ## Verification
 
-- `npm test`: 121 passed, 0 failed, 0 skipped across 19 suites.
+- `npm test`: 120 passed, 0 failed, 0 skipped across 19 suites.
 - `npm run typecheck`: passed.
 - `npm run build`: successful; 33/33 static pages generated.
+
+# C-F3 — Year-over-Year Spending Comparison
+
+## What the comparison shows
+
+The Reports page compares the selected calendar month with the same month in the prior year. It shows category spending for both periods, the paise-based amount difference, and percentage change, plus an overall total row. Categories with spending in either period are included. Positive current spend after a zero prior-year baseline displays **new**; zero current spend after positive prior-year spend displays **-100%**. When both overall totals are zero, the total percentage displays **0%**.
+
+## Calculation and permissions
+
+`GET /api/reports/yoy?month=YYYY-MM` validates the month and defaults an omitted month using `TEAM_TIMEZONE`. The report service derives the previous year by calendar year and uses independent `monthBounds()` for both periods. SQL groups by the stable stored category value and sums integer `amount_paise` for approved and reimbursed claims selected by `spent_on`. Categories are sorted by current spend descending, then category name ascending. The total percentage is computed from the two overall totals, not averaged from category percentages.
+
+The query uses the same role scope as other reports: members see their own claims, and admins and owners see their team. Team id is included in the SQL filter. A request runs one session lookup query and one aggregate report query, regardless of category count.
+
+## Verification
+
+The C-F3 tests cover comparison math and zero baselines; category union and sorting; claim statuses and spend dates; team/member scopes; month validation and defaults; December and February boundaries; and the actual SQL query count.
+
+- Full `npm test`: 120 passed, 0 failed, 0 skipped across 19 suites; C-F3: 16 passed.
+- `npm run typecheck`: passed.
+- `npm run build`: successful; 34/34 static pages generated.

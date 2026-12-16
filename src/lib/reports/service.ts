@@ -107,6 +107,68 @@ const trendStmt = db.prepare(`
   GROUP BY month
 `);
 
+const yearOverYearStmt = db.prepare(`
+  /* year-over-year category aggregation */
+  SELECT e.category AS category,
+    COALESCE(SUM(CASE WHEN e.spent_on BETWEEN @currentFirst AND @currentLast THEN e.amount_paise ELSE 0 END), 0) AS currentPaise,
+    COALESCE(SUM(CASE WHEN e.spent_on BETWEEN @previousFirst AND @previousLast THEN e.amount_paise ELSE 0 END), 0) AS previousPaise
+  FROM expenses e
+  WHERE e.team_id = @teamId AND ${COUNTED}
+    AND (e.spent_on BETWEEN @previousFirst AND @previousLast
+      OR e.spent_on BETWEEN @currentFirst AND @currentLast)
+    AND (@userId IS NULL OR e.user_id = @userId)
+  GROUP BY e.category
+  ORDER BY currentPaise DESC, e.category ASC
+`);
+
+export type YearOverYearPercentage = number | 'new';
+
+export interface YearOverYearCategory {
+  category: string;
+  previousPaise: number;
+  currentPaise: number;
+  changePaise: number;
+  percentageChange: YearOverYearPercentage;
+}
+
+function comparisonPercentage(currentPaise: number, previousPaise: number): YearOverYearPercentage {
+  if (previousPaise === 0) return currentPaise === 0 ? 0 : 'new';
+  return Math.round(((currentPaise - previousPaise) / previousPaise) * 10_000) / 100;
+}
+
+/** Compare this calendar month with the same month one year earlier. */
+export function yearOverYear(member: Member, month: string) {
+  const [year, monthNumber] = month.split('-');
+  const previousMonth = `${String(Number(year) - 1).padStart(4, '0')}-${monthNumber}`;
+  const currentBounds = monthBounds(month);
+  const previousBounds = monthBounds(previousMonth);
+  const rows = yearOverYearStmt.all({
+    teamId: member.teamId,
+    userId: scopeUser(member),
+    currentFirst: currentBounds.first,
+    currentLast: currentBounds.last,
+    previousFirst: previousBounds.first,
+    previousLast: previousBounds.last,
+  }) as { category: string; currentPaise: number; previousPaise: number }[];
+
+  const categories: YearOverYearCategory[] = rows.map((row) => {
+    const changePaise = row.currentPaise - row.previousPaise;
+    const percentageChange = comparisonPercentage(row.currentPaise, row.previousPaise);
+    return { ...row, changePaise, percentageChange };
+  });
+  const currentPaise = categories.reduce((sum, row) => sum + row.currentPaise, 0);
+  const previousPaise = categories.reduce((sum, row) => sum + row.previousPaise, 0);
+  const changePaise = currentPaise - previousPaise;
+  const totalPercentageChange = comparisonPercentage(currentPaise, previousPaise);
+
+  return {
+    month,
+    previousMonth,
+    categories,
+    total: { previousPaise, currentPaise, changePaise, percentageChange: totalPercentageChange },
+  };
+}
+
 /** Month-by-month totals for the `count` months ending at `month`. */
 export function trend(member: Member, month: string, count = 6) {
   const months = monthsEndingAt(month, count);
