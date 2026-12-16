@@ -158,6 +158,19 @@ describe('budget alert thresholds', () => {
     assert.equal(noticeCount, 2); // one 80% notice to each team approver
   });
 
+  test('overlapping alert evaluations insert one alert and notify once per recipient', async () => {
+    const budgetId = saveBudget(members.admin, 'Food', 10_000);
+    const { expense } = await addClaim({ amountPaise: 850_000, evaluate: false });
+
+    const results = await Promise.all([evaluateBudgetAlerts(expense), evaluateBudgetAlerts(expense)]);
+    const alertCount = (db.prepare('SELECT COUNT(*) AS count FROM budget_alerts WHERE budget_id = ? AND month = ?').get(budgetId, '2026-12') as { count: number }).count;
+    const noticeCount = (db.prepare("SELECT COUNT(*) AS count FROM notifications WHERE kind = 'budget.alert'").get() as { count: number }).count;
+
+    assert.equal(results.reduce((sum, count) => sum + count, 0), 1);
+    assert.equal(alertCount, 1);
+    assert.equal(noticeCount, 2);
+  });
+
   test('approved and reimbursed claims count, while other statuses do not', async () => {
     const budgetId = saveBudget(members.admin, 'Food', 10_000);
     await addClaim({ amountPaise: 400_000, status: 'approved', evaluate: false });
