@@ -11,6 +11,7 @@
     "seed": "tsx scripts/seed.ts",
     "report": "tsx scripts/daily-report.ts",
     "recurring": "tsx scripts/run-recurring.ts",
+    "scheduled-transfers": "tsx scripts/run-scheduled-transfers.ts",
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

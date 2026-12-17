@@ -25,8 +25,8 @@ export function monthBounds(month: string): { first: string; last: string } {
 }
 
 /** Convert YYYY-MM-DD 00:00:00 in `tz` to a UTC ISO-8601 string. */
-function midnightUtcIso(year: number, month: number, tz: string): string {
-  const guess = Date.UTC(year, month - 1, 1, 0, 0, 0);
+function midnightUtcIso(year: number, month: number, day: number, tz: string): string {
+  const guess = Date.UTC(year, month - 1, day, 0, 0, 0);
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,
     year: 'numeric',
@@ -47,7 +47,14 @@ function midnightUtcIso(year: number, month: number, tz: string): string {
 export function monthBoundsUtcIso(month: string, tz: string = TEAM_TZ): { fromIso: string; toIso: string } {
   const [y, m] = month.split('-').map(Number);
   const [ny, nm] = addMonthsToMonth(month, 1).split('-').map(Number);
-  return { fromIso: midnightUtcIso(y, m, tz), toIso: midnightUtcIso(ny, nm, tz) };
+  return { fromIso: midnightUtcIso(y, m, 1, tz), toIso: midnightUtcIso(ny, nm, 1, tz) };
+}
+
+/** Half-open [fromIso, toIso) UTC bounds for a calendar day (YYYY-MM-DD) in `tz`. */
+export function dayBoundsUtcIso(day: string = todayIn(TEAM_TZ), tz: string = TEAM_TZ): { fromIso: string; toIso: string } {
+  const [y, m, d] = day.split('-').map(Number);
+  const [ny, nm, nd] = addDays(day, 1).split('-').map(Number);
+  return { fromIso: midnightUtcIso(y, m, d, tz), toIso: midnightUtcIso(ny, nm, nd, tz) };
 }
 
 /** Shift a YYYY-MM month by n months. */

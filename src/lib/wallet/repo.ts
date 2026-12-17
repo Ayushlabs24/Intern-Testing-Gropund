@@ -100,6 +100,38 @@ export function balanceBefore(userId: number, iso: string): number {
   return (lastBeforeStmt.get(userId, iso) as { balance_after: number } | undefined)?.balance_after ?? 0;
 }
 
+const withdrawnBetweenStmt = db.prepare(`
+  SELECT COALESCE(SUM(-amount_paise), 0) AS total
+  FROM ledger_entries
+  WHERE user_id = ? AND kind = 'withdrawal' AND created_at >= ? AND created_at < ?
+`);
+
+export function withdrawnBetween(userId: number, fromIso: string, toIso: string): number {
+  return (withdrawnBetweenStmt.get(userId, fromIso, toIso) as { total: number }).total;
+}
+
+export const DEFAULT_DAILY_WITHDRAWAL_LIMIT_PAISE = 5_000_000; // ₹50,000
+export const MAX_DAILY_WITHDRAWAL_LIMIT_PAISE = 50_000_000; // ₹5,00,000
+
+const getLimitStmt = db.prepare('SELECT daily_limit_paise FROM wallet_limits WHERE user_id = ?');
+const upsertLimitStmt = db.prepare(`
+  INSERT INTO wallet_limits (user_id, daily_limit_paise, updated_by, updated_at)
+  VALUES (?, ?, ?, ?)
+  ON CONFLICT(user_id) DO UPDATE SET
+    daily_limit_paise = excluded.daily_limit_paise,
+    updated_by = excluded.updated_by,
+    updated_at = excluded.updated_at
+`);
+
+export function getDailyLimitPaise(userId: number): number {
+  const row = getLimitStmt.get(userId) as { daily_limit_paise: number } | undefined;
+  return row ? row.daily_limit_paise : DEFAULT_DAILY_WITHDRAWAL_LIMIT_PAISE;
+}
+
+export function setDailyLimitPaise(userId: number, limitPaise: number, updatedBy: number): void {
+  upsertLimitStmt.run(userId, limitPaise, updatedBy, nowIso());
+}
+
 const findUserByEmailStmt = db.prepare('SELECT id, name, email FROM users WHERE email = ?');
 export function findUserByEmail(email: string) {
   return findUserByEmailStmt.get(email) as { id: number; name: string; email: string } | undefined;

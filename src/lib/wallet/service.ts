@@ -3,12 +3,23 @@ import { requirePermission, requireSameTeam } from '../auth/permissions';
 import { loadMember, type Member } from '../auth/session';
 import { badRequest, notFound, unprocessable } from '../core/errors';
 import { formatINR } from '../core/money';
-import { monthBoundsUtcIso } from '../core/time';
+import { dayBoundsUtcIso, monthBoundsUtcIso, TEAM_TZ, todayIn } from '../core/time';
 import { tx } from '../db';
 import { notify } from '../notifications/service';
 import { parseRupeesToPaise } from './amount';
 import { getBankAccount, lookupIfsc } from './bank';
-import { balanceBefore, entriesBetween, findUserByEmail, getWallet, listEntries, writeEntry } from './repo';
+import {
+  balanceBefore,
+  entriesBetween,
+  findUserByEmail,
+  getDailyLimitPaise,
+  getWallet,
+  listEntries,
+  MAX_DAILY_WITHDRAWAL_LIMIT_PAISE,
+  setDailyLimitPaise,
+  withdrawnBetween,
+  writeEntry,
+} from './repo';
 
 export function getBalance(userId: number): number {
   return getWallet(userId).balance_paise;
@@ -118,6 +129,38 @@ export async function transfer(sender: Member, toEmail: string, amountInput: unk
   return { transferId, balance: getBalance(sender.userId) };
 }
 
+export function getWithdrawalLimitStatus(userId: number) {
+  const { fromIso, toIso } = dayBoundsUtcIso(todayIn(TEAM_TZ), TEAM_TZ);
+  const withdrawnTodayPaise = withdrawnBetween(userId, fromIso, toIso);
+  const dailyLimitPaise = getDailyLimitPaise(userId);
+  return {
+    withdrawnTodayPaise,
+    dailyLimitPaise,
+    remainingTodayPaise: Math.max(0, dailyLimitPaise - withdrawnTodayPaise),
+  };
+}
+
+/** Owners can customize a teammate's daily withdrawal limit between ₹0 and ₹5,00,000. */
+export function setMemberWithdrawalLimit(actor: Member, targetUserId: number, limitInput: unknown) {
+  requirePermission(actor, 'wallet.limit_set');
+  const target = loadMember(targetUserId);
+  if (!target) throw notFound('Member');
+  requireSameTeam(actor, target.teamId);
+
+  const raw = typeof limitInput === 'string' ? Number(limitInput.replace(/[,\s₹]/g, '')) : limitInput;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || Math.round(raw * 100) / 100 !== raw) {
+    throw badRequest('Enter a valid non-negative amount with at most two decimal places');
+  }
+  const limitPaise = Math.round(raw * 100);
+  if (limitPaise > MAX_DAILY_WITHDRAWAL_LIMIT_PAISE) {
+    throw badRequest('Daily withdrawal limit cannot exceed ₹5,00,000');
+  }
+
+  setDailyLimitPaise(targetUserId, limitPaise, actor.userId);
+  audit(actor, 'wallet.limit_set', 'wallet', targetUserId, { limitPaise });
+  return { userId: targetUserId, dailyLimitPaise: limitPaise };
+}
+
 /** Pays out wallet money to one of the member's verified bank accounts. */
 export async function withdraw(member: Member, amountInput: unknown, bankAccountId: number) {
   const amount = parseRupeesToPaise(amountInput);
@@ -125,6 +168,14 @@ export async function withdraw(member: Member, amountInput: unknown, bankAccount
   const branch = await lookupIfsc(account.ifsc);
 
   const entryId = tx(() => {
+    const { fromIso, toIso } = dayBoundsUtcIso(todayIn(TEAM_TZ), TEAM_TZ);
+    const withdrawnToday = withdrawnBetween(member.userId, fromIso, toIso);
+    const dailyLimit = getDailyLimitPaise(member.userId);
+    const remaining = Math.max(0, dailyLimit - withdrawnToday);
+    if (withdrawnToday + amount > dailyLimit) {
+      throw unprocessable(`Daily withdrawal limit exceeded. You can still withdraw ${formatINR(remaining)} today`);
+    }
+
     const wallet = getWallet(member.userId);
     if (wallet.balance_paise < amount) throw unprocessable('Insufficient wallet balance');
     return writeEntry({
@@ -154,4 +205,54 @@ export function statement(userId: number, month: string) {
   const closing = entries.length ? entries[entries.length - 1].balance_after : opening;
 
   return { month, opening, credits, debits, closing, entries };
+}
+
+/** Team-scoped statement lookup for self or team admins/owners. */
+export function statementForActor(actor: Member, targetUserId: number, month: string) {
+  if (targetUserId !== actor.userId) {
+    requirePermission(actor, 'wallet.view_team');
+    const target = loadMember(targetUserId);
+    if (!target) throw notFound('Member');
+    requireSameTeam(actor, target.teamId);
+  }
+  return statement(targetUserId, month);
+}
+
+function csvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+  return value;
+}
+
+function formatIstTimestamp(iso: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+  const h = get('hour') === '24' ? '00' : get('hour');
+  return `${get('year')}-${get('month')}-${get('day')} ${h}:${get('minute')}:${get('second')} IST`;
+}
+
+/** Renders an Excel-safe UTF-8 CSV monthly statement in IST. */
+export function statementCsv(actor: Member, targetUserId: number, month: string): string {
+  const s = statementForActor(actor, targetUserId, month);
+  const rows: string[][] = [
+    ['Date (IST)', 'Type', 'Memo', 'Amount (INR)', 'Running Balance (INR)'],
+    [`${month}-01 00:00:00 IST`, 'opening_balance', 'Opening balance', '', (s.opening / 100).toFixed(2)],
+    ...s.entries.map((e) => [
+      formatIstTimestamp(e.created_at),
+      e.kind,
+      e.memo,
+      (e.amount_paise / 100).toFixed(2),
+      (e.balance_after / 100).toFixed(2),
+    ]),
+    [`${month} end`, 'closing_balance', 'Closing balance', '', (s.closing / 100).toFixed(2)],
+  ];
+  return '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 }

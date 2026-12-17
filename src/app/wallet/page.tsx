@@ -3,13 +3,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useMe } from '@/components/AppShell';
 import { ErrorBox, Money, MonthPicker, Stat } from '@/components/ui';
-import { api, post, qs } from '@/lib/client/api';
+import { api, del, post, qs } from '@/lib/client/api';
 import { formatDateTime, thisMonth } from '@/lib/client/format';
+import { formatINR } from '@/lib/core/money';
 import type { BankAccount } from '@/lib/wallet/bank';
 import type { LedgerEntry } from '@/lib/wallet/repo';
+import type { MoneyRequest } from '@/lib/wallet/requests';
+import type { ScheduledTransfer } from '@/lib/wallet/scheduled';
 
 interface WalletData {
   balancePaise: number;
+  withdrawalStatus: { withdrawnTodayPaise: number; dailyLimitPaise: number; remainingTodayPaise: number };
   ledger: { items: LedgerEntry[]; nextCursor: string | null };
 }
 
@@ -19,6 +23,11 @@ interface Statement {
   credits: number;
   debits: number;
   closing: number;
+}
+
+interface RequestsData {
+  incoming: MoneyRequest[];
+  outgoing: MoneyRequest[];
 }
 
 const KIND_LABEL: Record<LedgerEntry['kind'], string> = {
@@ -34,6 +43,8 @@ export default function WalletPage() {
   const { me } = useMe();
   const [data, setData] = useState<WalletData | null>(null);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [requests, setRequests] = useState<RequestsData>({ incoming: [], outgoing: [] });
+  const [scheduled, setScheduled] = useState<ScheduledTransfer[]>([]);
   const [month, setMonth] = useState(thisMonth());
   const [stmt, setStmt] = useState<Statement | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -43,6 +54,8 @@ export default function WalletPage() {
   const load = useCallback(() => {
     api<WalletData>('/api/wallet').then(setData).catch(setError);
     api<BankAccount[]>('/api/wallet/bank-accounts').then(setAccounts).catch(setError);
+    api<RequestsData>('/api/wallet/requests').then(setRequests).catch(setError);
+    api<ScheduledTransfer[]>('/api/wallet/scheduled').then(setScheduled).catch(setError);
   }, []);
 
   useEffect(load, [load]);
@@ -84,12 +97,45 @@ export default function WalletPage() {
     };
   }
 
+  async function handleRequestAction(id: number, action: 'pay' | 'decline' | 'cancel') {
+    setError(null);
+    setFlash(null);
+    try {
+      await post(`/api/wallet/requests/${id}`, { action });
+      setFlash(`Request ${action === 'pay' ? 'paid' : action === 'decline' ? 'declined' : 'cancelled'}`);
+      load();
+    } catch (err) {
+      setError(err);
+    }
+  }
+
+  async function handleCancelScheduled(id: number) {
+    setError(null);
+    setFlash(null);
+    try {
+      await del(`/api/wallet/scheduled/${id}`);
+      setFlash('Scheduled transfer cancelled');
+      load();
+    } catch (err) {
+      setError(err);
+    }
+  }
+
   if (!me) return null;
+
+  const ws = data?.withdrawalStatus;
 
   return (
     <>
       <div className="page-head">
         <h1>Wallet</h1>
+        <a
+          className="secondary"
+          style={{ textDecoration: 'none', padding: '8px 14px', borderRadius: 6, border: '1px solid var(--border)' }}
+          href={`/api/wallet/statement${qs({ month, format: 'csv' })}`}
+        >
+          Download statement
+        </a>
       </div>
       <ErrorBox error={error} />
       {flash && <div className="alert success" style={{ marginBottom: 12 }}>{flash}</div>}
@@ -132,6 +178,11 @@ export default function WalletPage() {
 
         <section className="card">
           <h2>Withdraw to bank</h2>
+          {ws && (
+            <p className="muted small" style={{ marginTop: 0 }}>
+              {formatINR(ws.withdrawnTodayPaise)} of {formatINR(ws.dailyLimitPaise)} withdrawn today
+            </p>
+          )}
           {accounts.length === 0 ? (
             <form
               key="add-bank"
@@ -186,6 +237,122 @@ export default function WalletPage() {
                 <button>Withdraw</button>
               </div>
             </form>
+          )}
+        </section>
+      </div>
+
+      <div className="grid grid-2" style={{ marginTop: 16 }}>
+        <section className="card">
+          <h2>Request money</h2>
+          <form
+            className="form-grid"
+            onSubmit={formHandler(
+              '/api/wallet/requests',
+              (f) => ({ toEmail: f.get('toEmail'), amount: f.get('amount'), memo: f.get('memo') }),
+              'Money request sent',
+            )}
+          >
+            <label>
+              Teammate email
+              <input name="toEmail" type="email" required />
+            </label>
+            <label>
+              Amount (₹)
+              <input name="amount" inputMode="decimal" required placeholder="500.00" />
+            </label>
+            <label className="full">
+              Memo
+              <input name="memo" maxLength={140} placeholder="Optional" />
+            </label>
+            <div className="full">
+              <button>Request</button>
+            </div>
+          </form>
+
+          {requests.incoming.filter((r) => r.status === 'pending').length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <h3>Pending requests to you</h3>
+              {requests.incoming
+                .filter((r) => r.status === 'pending')
+                .map((r) => (
+                  <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--border)' }}>
+                    <div>
+                      <strong>{r.requester_name}</strong> · <Money paise={r.amount_paise} />
+                      {r.memo && <div className="muted small">{r.memo}</div>}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button onClick={() => handleRequestAction(r.id, 'pay')}>Pay</button>
+                      <button className="secondary" onClick={() => handleRequestAction(r.id, 'decline')}>Decline</button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {requests.outgoing.filter((r) => r.status === 'pending').length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <h3>Your pending requests</h3>
+              {requests.outgoing
+                .filter((r) => r.status === 'pending')
+                .map((r) => (
+                  <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--border)' }}>
+                    <div>
+                      To <strong>{r.payer_name}</strong> · <Money paise={r.amount_paise} />
+                      {r.memo && <div className="muted small">{r.memo}</div>}
+                    </div>
+                    <button className="secondary" onClick={() => handleRequestAction(r.id, 'cancel')}>Cancel</button>
+                  </div>
+                ))}
+            </div>
+          )}
+        </section>
+
+        <section className="card">
+          <h2>Schedule a transfer</h2>
+          <form
+            className="form-grid"
+            onSubmit={formHandler(
+              '/api/wallet/scheduled',
+              (f) => ({ toEmail: f.get('toEmail'), amount: f.get('amount'), scheduledFor: f.get('scheduledFor'), memo: f.get('memo') }),
+              'Transfer scheduled',
+            )}
+          >
+            <label>
+              Teammate email
+              <input name="toEmail" type="email" required />
+            </label>
+            <label>
+              Amount (₹)
+              <input name="amount" inputMode="decimal" required placeholder="500.00" />
+            </label>
+            <label>
+              Date
+              <input name="scheduledFor" type="date" required />
+            </label>
+            <label>
+              Memo
+              <input name="memo" maxLength={140} placeholder="Optional" />
+            </label>
+            <div className="full">
+              <button>Schedule</button>
+            </div>
+          </form>
+
+          {scheduled.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <h3>Scheduled transfers</h3>
+              {scheduled.map((s) => (
+                <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderTop: '1px solid var(--border)' }}>
+                  <div>
+                    To <strong>{s.recipient_name}</strong> · <Money paise={s.amount_paise} /> · {s.scheduled_for} ({s.status})
+                    {s.failure_reason && <div className="muted small">{s.failure_reason}</div>}
+                  </div>
+                  {s.status === 'scheduled' && s.sender_id === me.userId && (
+                    <button className="secondary" onClick={() => handleCancelScheduled(s.id)}>Cancel</button>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
         </section>
       </div>
