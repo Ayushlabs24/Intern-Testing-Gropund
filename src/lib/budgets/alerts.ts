@@ -1,18 +1,21 @@
 import { db } from '../db';
-import { formatINR, percentOf } from '../core/money';
+import { formatINR } from '../core/money';
+import type { Category } from '../core/constants';
 import { notify } from '../notifications/service';
 import { teamApproverIds } from '../teams/service';
 import type { Expense } from '../expenses/types';
-import { budgetsFor, spentAgainst } from './service';
+import { budgetRollover, budgetsFor, spentAgainst } from './service';
 
 /** Percent-of-budget levels that trigger an alert. */
 export const THRESHOLDS = [80, 100] as const;
 
-const alreadyAlertedStmt = db.prepare(
-  'SELECT 1 FROM budget_alerts WHERE budget_id = ? AND month = ? AND threshold = ?',
-);
 const insertAlertStmt = db.prepare(
-  'INSERT INTO budget_alerts (budget_id, month, threshold, spent_paise) VALUES (?, ?, ?, ?)',
+  `INSERT INTO budget_alerts (budget_id, month, threshold, spent_paise)
+   SELECT @budgetId, @month, @threshold, @spentPaise
+   WHERE NOT EXISTS (
+     SELECT 1 FROM budget_alerts
+     WHERE budget_id = @budgetId AND month = @month AND threshold = @threshold
+   )`,
 );
 
 /**
@@ -28,19 +31,22 @@ export async function evaluateBudgetAlerts(
   for (const budget of budgetsFor(expense.team_id, expense.user_id, expense.category)) {
     const after = spentAgainst(budget, month);
     const before = after - expense.amount_paise;
-    const pctBefore = percentOf(before, budget.amount_paise);
-    const pctAfter = percentOf(after, budget.amount_paise);
+    const effectiveLimit = budgetRollover(budget, month).effectiveLimitPaise;
 
     for (const threshold of THRESHOLDS) {
-      const crossed = pctBefore < threshold && pctAfter > threshold;
-      if (!crossed || alreadyAlertedStmt.get(budget.id, month, threshold)) continue;
+      const target = effectiveLimit * threshold;
+      const crossed = effectiveLimit === 0
+        ? after > 0
+        : before * 100 < target && after * 100 >= target;
+      if (!crossed) continue;
 
-      insertAlertStmt.run(budget.id, month, threshold, after);
+      const inserted = insertAlertStmt.run({ budgetId: budget.id, month, threshold, spentPaise: after });
+      if (inserted.changes === 0) continue;
       raised++;
 
       const scope = budget.user_id === null ? 'Team' : 'Personal';
       const title = `${scope} ${budget.category} budget ${threshold >= 100 ? 'used up' : `at ${threshold}%`}`;
-      const body = `${formatINR(after)} of ${formatINR(budget.amount_paise)} spent in ${month}`;
+      const body = `${formatINR(after)} of ${formatINR(effectiveLimit)} spent in ${month}`;
       const recipients = new Set([...teamApproverIds(budget.team_id), ...(budget.user_id ? [budget.user_id] : [])]);
       for (const uid of recipients) await notify(uid, 'budget.alert', title, body, '/budgets');
     }
@@ -49,12 +55,28 @@ export async function evaluateBudgetAlerts(
 }
 
 const listAlertsStmt = db.prepare(`
-  SELECT a.*, b.category, b.user_id, b.amount_paise AS budget_paise
+  SELECT a.*, b.id AS budget_id, b.team_id, b.amount_paise, b.category, b.user_id
   FROM budget_alerts a JOIN budgets b ON b.id = a.budget_id
   WHERE b.team_id = ? AND a.month = ?
   ORDER BY a.created_at DESC
 `);
 
 export function listAlerts(teamId: number, month: string) {
-  return listAlertsStmt.all(teamId, month);
+  return (listAlertsStmt.all(teamId, month) as {
+    budget_id: number;
+    team_id: number;
+    amount_paise: number;
+    category: Category;
+    user_id: number | null;
+    [key: string]: unknown;
+  }[]).map((alert) => ({
+    ...alert,
+    budget_paise: budgetRollover({
+      id: alert.budget_id,
+      team_id: alert.team_id,
+      user_id: alert.user_id,
+      category: alert.category,
+      amount_paise: alert.amount_paise,
+    }, month).effectiveLimitPaise,
+  }));
 }
