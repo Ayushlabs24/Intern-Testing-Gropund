@@ -10,7 +10,10 @@ export type NotificationKind =
   | 'wallet.transfer'
   | 'wallet.topup'
   | 'budget.alert'
-  | 'team.invite';
+  | 'team.invite'
+  | 'payment.follow_up'
+  | 'payment.response'
+  | 'payment.priority';
 
 const insertStmt = db.prepare(`
   INSERT INTO notifications (user_id, kind, title, body, link) VALUES (?, ?, ?, ?, ?)

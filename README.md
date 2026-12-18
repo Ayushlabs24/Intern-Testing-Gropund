@@ -64,6 +64,7 @@ draft → submitted → approved → reimbursed
 - In-app notifications with an unread badge. Owners can read the audit log through `/api/audit`.
 - Owner-only Employee Management: profiles, claim history, calendars, assigned subscriptions, and a retrieval-backed assistant that answers in natural language with the underlying figures.
 - Financial Assistant for every role: RAG over the Ledgerly records the signed-in person is allowed to see, then a local Ollama model writes a natural-language answer with summaries, budget checks, unusual spend, forecasts, period comparisons, and recommendations. Members see personal figures; admins and owners see company budgets, departments, subscriptions, and cash flow.
+- Payment priority and follow-ups: pending payments are ranked High, Medium, or Low from overdue days, age, amount, and previous follow-ups. Employees can follow up after 7 days, then every 7 days, and admins or owners can respond.
 
 ---
 
@@ -71,10 +72,11 @@ draft → submitted → approved → reimbursed
 
 | Page | Route | What it does |
 |---|---|---|
-| Dashboard | `/` | Wallet balance, monthly spend, pending approvals, budgets to watch, my recent claims, notifications. Admins also see an approval queue. |
+| Dashboard | `/` | Wallet balance, monthly spend, pending approvals, high-priority payments, budgets to watch, my recent claims, notifications. Admins also see an approval queue. |
 | Assistant | `/assistant` | Role-aware RAG assistant. Retrieves permitted Ledgerly records and uses local Ollama to answer spend, budget, reimbursement, department, subscription, cash-flow, and forecast questions. |
 | Expenses | `/expenses` | Claim list, filters, new claim form, and bulk approve for admins. |
-| Expense detail | `/expenses/[id]` | Claim fields, status history, submit / edit / delete, and approve / reject / reimburse. |
+| Payments | `/payments` | Pending payment queue with High/Medium/Low priority, follow-ups, and admin responses. |
+| Expense detail | `/expenses/[id]` | Claim fields, status history, payment priority, follow-ups, submit / edit / delete, and approve / reject / reimburse. |
 | Wallet | `/wallet` | Balance, monthly statement, ledger, teammate transfers, bank accounts, withdrawals. |
 | Budgets | `/budgets` | Monthly limits, progress, and alerts. Admins can create and delete budgets. |
 | Reports | `/reports` | Monthly summary, top categories, spend trend, and member breakdown. |
@@ -125,6 +127,8 @@ Roles, from least to most powerful: **member**, **admin**, **owner**. A team mus
 | Invite admins, change roles, remove members | No | No | Yes |
 | Read the audit log | No | No | Yes |
 | Use the Financial Assistant on data allowed by role | Yes | Yes | Yes |
+| See pending payment priority and raise a follow-up on own unresolved payments | Yes | Yes | Yes |
+| Review the team payment queue and respond to follow-ups | No | Yes | Yes |
 | Open Employee Management, calendars, subscriptions, and the employee finance assistant | No | No | Yes |
 
 Members see only their own claims. Admins and owners see every claim in their team. Nobody can see or act on another team's data.
@@ -160,6 +164,7 @@ Browser (src/app/**/page.tsx)
 | Audit | `src/lib/audit` | Append-only audit log |
 | Employees | `src/lib/employees` | Owner profiles, calendars, subscriptions, and retrieval-backed answers |
 | Assistant | `src/lib/assistant` | Role-scoped RAG over Ledgerly records, Ollama answers, anomaly flags, forecasts, and recommendations |
+| Payments | `src/lib/payments` | Pending payment priority, follow-ups, admin responses, and request history |
 | FX | `src/lib/fx` | Rates from `data/fx-rates.json` |
 | Database | `src/lib/db` | SQLite connection, schema, transactions |
 
@@ -183,7 +188,7 @@ Browser (src/app/**/page.tsx)
 Production cron also takes a weekly SQLite backup (`ops/crontab`).
 
 ### Main tables
-`users`, `teams`, `team_members`, `invites`, `expenses`, `expense_events`, `wallets`, `ledger_entries`, `bank_accounts`, `budgets`, `budget_alerts`, `recurring_expenses`, `notifications`, `audit_log`, `daily_reports`, `employee_profiles`, `subscriptions`. Schema: `src/lib/db/schema.sql`.
+`users`, `teams`, `team_members`, `invites`, `expenses`, `expense_events`, `wallets`, `ledger_entries`, `bank_accounts`, `budgets`, `budget_alerts`, `recurring_expenses`, `notifications`, `audit_log`, `daily_reports`, `employee_profiles`, `subscriptions`, `payment_priorities`, `payment_follow_ups`, `payment_follow_up_responses`, `payment_history`. Schema: `src/lib/db/schema.sql`.
 
 ---
 

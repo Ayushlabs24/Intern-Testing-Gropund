@@ -77,6 +77,11 @@ button:disabled { opacity: .55; cursor: default; }
 .status.approved { background: var(--accent-soft); color: var(--accent); }
 .status.rejected { background: var(--danger-soft); color: var(--danger); }
 .status.reimbursed { background: var(--ok-soft); color: var(--ok); }
+.priority { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; text-transform: capitalize; }
+.priority.high { background: var(--danger-soft); color: var(--danger); }
+.priority.medium { background: var(--warn-soft); color: var(--warn); }
+.priority.low { background: var(--ok-soft); color: var(--ok); }
+button.card.stat { text-align: left; color: inherit; width: 100%; }
 .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #eef0f3; color: var(--muted); }
 
 .bar { height: 8px; background: #eef0f3; border-radius: 4px; overflow: hidden; }

@@ -104,6 +104,10 @@ export function listEvents(expenseId: number): ExpenseEvent[] {
 const deleteStmt = db.prepare('DELETE FROM expenses WHERE id = ?');
 const deleteEventsStmt = db.prepare('DELETE FROM expense_events WHERE expense_id = ?');
 export function deleteExpenseRow(id: number): void {
+  db.prepare('DELETE FROM payment_follow_up_responses WHERE expense_id = ?').run(id);
+  db.prepare('DELETE FROM payment_follow_ups WHERE expense_id = ?').run(id);
+  db.prepare('DELETE FROM payment_history WHERE expense_id = ?').run(id);
+  db.prepare('DELETE FROM payment_priorities WHERE expense_id = ?').run(id);
   deleteEventsStmt.run(id);
   deleteStmt.run(id);
 }

@@ -34,6 +34,7 @@ SQLite (better-sqlite3, synchronous)          ← data/app.db
 | Audit | `src/lib/audit` | Append-only audit log |
 | Employees | `src/lib/employees` | Owner profiles, calendars, subscriptions |
 | Assistant | `src/lib/assistant` | Role-scoped RAG retrieval and Ollama answers |
+| Payments | `src/lib/payments` | Priority scoring, follow-ups, responses, request history |
 
 ## Conventions
 

@@ -78,7 +78,16 @@ draft ──submit──▶ submitted ──approve──▶ approved ──reim
 - If the job didn't run for a while, it catches up by creating one claim for each missed run date.
 - A paused series creates nothing until it's resumed.
 
-## 6. Reports
+## 6. Payment priority and follow-ups
+
+- Pending payments are claims that are still `submitted` or `approved`.
+- Each pending payment gets a priority score from days overdue after a 7-day window, payment age since submission, outstanding amount, and the number of previous follow-ups.
+- Scores map to **High**, **Medium**, or **Low**. Admins and owners see the team queue. Members see only their own pending payments.
+- A member can raise a follow-up on their own unresolved payment 7 days after submission. Further follow-ups are allowed every 7 days while it stays unresolved.
+- A follow-up notifies the team's admins and owners. An admin or owner can respond with an update or explanation, which notifies the employee.
+- Follow-ups, responses, status changes, and priority changes are stored in the payment request history. Priorities are recalculated when the payment is listed or when its status or follow-up count changes.
+
+## 7. Reports
 
 - Reports count approved and reimbursed claims by **spend date**.
 - "Top categories" lists the biggest categories first.

@@ -10,6 +10,7 @@ import { tx } from '../db';
 import { convertToPaise } from '../fx/rates';
 import { notify } from '../notifications/service';
 import { teamApproverIds } from '../teams/service';
+import { getPaymentDetail, recordStatusChange } from '../payments/service';
 import { creditReimbursement } from '../wallet/service';
 import { isEditable, submissionProblems } from './policy';
 import {
@@ -96,12 +97,14 @@ export function listExpenses(member: Member, raw: Record<string, unknown>) {
 
 export function getExpenseDetail(member: Member, id: number) {
   const expense = loadVisible(member, id);
+  const payment = expense.submitted_at ? getPaymentDetail(member, id) : null;
   return {
     expense,
     events: listEvents(id),
     problems: expense.status === 'draft' || expense.status === 'rejected' ? submissionProblems(expense) : [],
     canEdit: expense.user_id === member.userId && isEditable(expense),
     canDecide: can(member, 'expense.approve') && expense.user_id !== member.userId,
+    payment,
   };
 }
 
@@ -172,6 +175,7 @@ export async function submitExpense(member: Member, id: number): Promise<Expense
   if (problems.length) throw unprocessable('This claim cannot be submitted yet', problems);
 
   recordTransition(expense, 'submitted', member.userId);
+  recordStatusChange(id, member.userId, expense.status, 'submitted');
   audit(member, 'expense.submit', 'expense', id);
 
   const approvers = teamApproverIds(member.teamId).filter((uid) => uid !== member.userId);
@@ -194,6 +198,7 @@ export async function approveExpense(member: Member, id: number, note: string | 
   assertTransition(expense.status, 'approved');
 
   recordTransition(expense, 'approved', member.userId, note);
+  recordStatusChange(id, member.userId, expense.status, 'approved');
   audit(member, 'expense.approve', 'expense', id, { amount: expense.amount_paise });
 
   await notify(
@@ -215,6 +220,7 @@ export async function rejectExpense(member: Member, id: number, note: string): P
   if (!note.trim()) throw unprocessable('Please say why the claim is being rejected');
 
   recordTransition(expense, 'rejected', member.userId, note.trim());
+  recordStatusChange(id, member.userId, expense.status, 'rejected');
   audit(member, 'expense.reject', 'expense', id, { note });
 
   await notify(expense.user_id, 'expense.rejected', 'Your claim was rejected', note, `/expenses/${id}`);
@@ -234,6 +240,7 @@ export async function reimburseExpense(member: Member, id: number): Promise<Expe
     // supplies a reimbursement amount, and post-approval edits are blocked.
     creditReimbursement(expense.user_id, expense.amount_paise, expense.id, member.userId);
     recordTransition(expense, 'reimbursed', member.userId);
+    recordStatusChange(expense.id, member.userId, expense.status, 'reimbursed');
     return expense.amount_paise;
   });
 

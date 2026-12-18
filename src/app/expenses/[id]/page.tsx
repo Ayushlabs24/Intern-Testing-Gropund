@@ -11,12 +11,32 @@ import { formatDate, formatDateTime } from '@/lib/client/format';
 import type { Expense, ExpenseEvent } from '@/lib/expenses/types';
 import { STATUS_LABEL } from '@/lib/expenses/workflow';
 
+interface PaymentInfo {
+  payment: {
+    level: 'high' | 'medium' | 'low';
+    ageDays: number;
+    overdueDays: number;
+    followUpCount: number;
+    canFollowUp: boolean;
+    nextFollowUpOn: string | null;
+  } | null;
+  followUps: {
+    id: number;
+    userName: string;
+    message: string;
+    response: { actorName: string; body: string } | null;
+  }[];
+  history: { id: number; kind: string; note: string; actorName: string | null; createdAt: string }[];
+  canRespond: boolean;
+}
+
 interface Detail {
   expense: Expense;
   events: ExpenseEvent[];
   problems: string[];
   canEdit: boolean;
   canDecide: boolean;
+  payment: PaymentInfo | null;
 }
 
 export default function ExpenseDetailPage() {
@@ -26,6 +46,8 @@ export default function ExpenseDetailPage() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState('');
+  const [followUp, setFollowUp] = useState('Please share an update on this pending payment.');
+  const [response, setResponse] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -58,7 +80,7 @@ export default function ExpenseDetailPage() {
   }
 
   if (!detail) return error ? <ErrorBox error={error} /> : <p className="muted">Loading…</p>;
-  const { expense: e, events, problems, canEdit, canDecide } = detail;
+  const { expense: e, events, problems, canEdit, canDecide, payment } = detail;
   const own = e.user_id === me?.userId;
 
   return (
@@ -151,6 +173,61 @@ export default function ExpenseDetailPage() {
               </li>
             ))}
           </ul>
+
+          {payment && (payment.payment || payment.history.length > 0) && (
+            <div style={{ marginTop: 16 }}>
+              {payment.payment && (
+                <>
+                  <h3>Payment priority</h3>
+                  <p>
+                    <span className={`priority ${payment.payment.level}`}>{payment.payment.level}</span>
+                    {' '}· {payment.payment.ageDays} days waiting · {payment.payment.overdueDays} overdue · {payment.payment.followUpCount} follow-up(s)
+                  </p>
+                </>
+              )}
+              {own && payment.payment?.canFollowUp && (
+                <div className="stack">
+                  <textarea value={followUp} onChange={(ev) => setFollowUp(ev.target.value)} />
+                  <button disabled={busy || followUp.trim().length < 3} onClick={() => act(() => post(`/api/expenses/${id}/follow-up`, { message: followUp }))}>
+                    Raise follow-up
+                  </button>
+                </div>
+              )}
+              {own && payment.payment && !payment.payment.canFollowUp && payment.payment.nextFollowUpOn && (
+                <p className="muted small">Next follow-up available on {payment.payment.nextFollowUpOn}.</p>
+              )}
+              {payment.followUps.map((item) => (
+                <div key={item.id} style={{ marginTop: 8 }}>
+                  <div className="small"><strong>{item.userName}</strong>: {item.message}</div>
+                  {item.response ? (
+                    <div className="muted small">Response from {item.response.actorName}: {item.response.body}</div>
+                  ) : payment.canRespond ? (
+                    <div className="stack" style={{ marginTop: 8 }}>
+                      <textarea value={response} onChange={(ev) => setResponse(ev.target.value)} placeholder="Update or explanation" />
+                      <button disabled={busy || response.trim().length < 3} onClick={() => act(() => post(`/api/payments/follow-ups/${item.id}/respond`, { body: response }))}>
+                        Send response
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+              {payment.history.length > 0 && (
+                <>
+                  <h3 style={{ marginTop: 16 }}>Request history</h3>
+                  <ul className="timeline">
+                    {payment.history.map((item) => (
+                      <li key={item.id}>
+                        <strong>{item.kind.replace('_', ' ')}</strong>
+                        {item.actorName ? ` by ${item.actorName}` : ''}
+                        <div className="muted small">{formatDateTime(item.createdAt)}</div>
+                        <div className="small">{item.note}</div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
 
           {isAdmin(me) && canDecide && (e.status === 'submitted' || e.status === 'approved') && (
             <div className="stack" style={{ marginTop: 16 }}>

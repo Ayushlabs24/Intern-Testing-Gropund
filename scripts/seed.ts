@@ -90,7 +90,7 @@ const expenses: Seed[] = [
 
   // ===== Acme · awaiting approval =====
   { user: 4, rupees: 1500, category: 'Food', merchant: 'Bombay Canteen', description: 'Team lunch, sprint demo', spentOn: '2026-12-12', status: 'submitted' },
-  { user: 3, rupees: 900, category: 'Office', merchant: 'WeWork', description: 'Day pass, Pune', spentOn: '2026-12-10', status: 'submitted' },
+  { user: 3, rupees: 900, category: 'Office', merchant: 'WeWork', description: 'Day pass, Pune', spentOn: '2026-12-04', createdAt: '2026-12-05T06:10:00.000Z', status: 'submitted' },
   { user: 5, rupees: 3499, category: 'Training', merchant: 'Udemy', description: 'Kubernetes course', spentOn: '2026-12-11', status: 'submitted' },
   { user: 3, rupees: 6800, category: 'Lodging', merchant: 'Lemon Tree', description: 'Pune, 1 night', spentOn: '2026-12-12', status: 'submitted' },
   { user: 4, rupees: 1682.4, original: 20, currency: 'USD', fx: 84.12, category: 'Software', merchant: 'Notion', description: 'Plus plan', spentOn: '2026-12-09', status: 'submitted' },

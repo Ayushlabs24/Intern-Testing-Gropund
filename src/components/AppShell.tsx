@@ -34,6 +34,7 @@ const NAV: { href: string; label: string; ownerOnly?: boolean }[] = [
   { href: '/', label: 'Dashboard' },
   { href: '/assistant', label: 'Assistant' },
   { href: '/expenses', label: 'Expenses' },
+  { href: '/payments', label: 'Payments' },
   { href: '/wallet', label: 'Wallet' },
   { href: '/budgets', label: 'Budgets' },
   { href: '/reports', label: 'Reports' },

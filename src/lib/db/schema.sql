@@ -221,3 +221,45 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 );
 CREATE INDEX IF NOT EXISTS idx_subscriptions_team_user ON subscriptions(team_id, user_id);
 CREATE INDEX IF NOT EXISTS idx_subscriptions_renewal ON subscriptions(team_id, renewal_on);
+
+-- Pending payment priority and employee follow-ups.
+CREATE TABLE IF NOT EXISTS payment_priorities (
+  expense_id       INTEGER PRIMARY KEY REFERENCES expenses(id),
+  team_id          INTEGER NOT NULL REFERENCES teams(id),
+  score            INTEGER NOT NULL,
+  level            TEXT NOT NULL CHECK (level IN ('high', 'medium', 'low')),
+  age_days         INTEGER NOT NULL,
+  overdue_days     INTEGER NOT NULL,
+  follow_up_count  INTEGER NOT NULL DEFAULT 0,
+  updated_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payment_priorities_team_level ON payment_priorities(team_id, level, score);
+
+CREATE TABLE IF NOT EXISTS payment_follow_ups (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  expense_id   INTEGER NOT NULL REFERENCES expenses(id),
+  team_id      INTEGER NOT NULL REFERENCES teams(id),
+  user_id      INTEGER NOT NULL REFERENCES users(id),
+  message      TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payment_follow_ups_expense ON payment_follow_ups(expense_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_follow_up_responses (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  follow_up_id  INTEGER NOT NULL UNIQUE REFERENCES payment_follow_ups(id),
+  expense_id    INTEGER NOT NULL REFERENCES expenses(id),
+  actor_id      INTEGER NOT NULL REFERENCES users(id),
+  body          TEXT NOT NULL,
+  created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_history (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  expense_id   INTEGER NOT NULL REFERENCES expenses(id),
+  actor_id     INTEGER REFERENCES users(id),
+  kind         TEXT NOT NULL CHECK (kind IN ('followup', 'response', 'status_change', 'priority_update')),
+  note         TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payment_history_expense ON payment_history(expense_id, id);

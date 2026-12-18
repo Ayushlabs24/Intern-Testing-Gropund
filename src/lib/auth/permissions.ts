@@ -18,7 +18,10 @@ export type Action =
   | 'audit.view'
   | 'employees.view'
   | 'subscription.manage'
-  | 'assistant.use';
+  | 'assistant.use'
+  | 'payment.view'
+  | 'payment.follow_up'
+  | 'payment.respond';
 
 const MIN_ROLE: Record<Action, Role> = {
   'expense.approve': 'admin',
@@ -35,6 +38,9 @@ const MIN_ROLE: Record<Action, Role> = {
   'employees.view': 'owner',
   'subscription.manage': 'owner',
   'assistant.use': 'member',
+  'payment.view': 'member',
+  'payment.follow_up': 'member',
+  'payment.respond': 'admin',
 };
 
 export function atLeast(role: Role, min: Role): boolean {
