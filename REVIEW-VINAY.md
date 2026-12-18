@@ -1,71 +1,61 @@
-# PR #118 Code Review — Split Expenses & Settle-Up (`REVIEW-VINAY.md`)
+# Code Review: PR #118 (`pr/b-split-settle`) - Vinay
 
-**Reviewer:** Vinay  
-**Branch reviewed:** `pr/b-split-settle` (`main...origin/pr/b-split-settle`)  
-**Verdict:** **Request changes**
+Branch reviewed: `main...origin/pr/b-split-settle`
 
----
+## Issues found
 
-## 1. Issues Found
+1. Anyone in the team can settle someone else's split
+   - File: `src/lib/wallet/splits.ts:96-99` (`settleSplit`)
+   - What's wrong: It checks `debtor.teamId !== member.teamId` instead of `split.user_id !== member.userId`, and then passes `debtor` to `transfer(debtor, ...)` instead of `member`. That means any teammate (even the payer) can hit settle and pull money out of the debtor's wallet without them clicking pay.
+   - Input that breaks it: Payer (`uid=3`) calls `POST /api/splits/1/settle` where `user_id` is `4`. It returns 200 and transfers money from user 4 to user 3.
+   - Fix: Check `if (split.user_id !== member.userId) throw forbidden()` and pass `member` to `transfer()`.
 
-### Issue 1 — Any teammate can force-settle someone else's split (`settleSplit`)
-- **File & Line:** `src/lib/wallet/splits.ts:96-99`
-- **What's wrong:** `settleSplit` only checks `debtor.teamId !== member.teamId`, never verifying `split.user_id === member.userId`. It then passes `debtor` (the person who owes) to `transfer(debtor, ...)` instead of `member`, allowing any teammate (including the payer) to debit another member's wallet without their consent.
-- **Concrete breaking request:** Payer (`uid=3`) or another teammate (`uid=5`) calls `POST /api/splits/1/settle` for a split where `user_id = 4` (Meera). It succeeds (`200 OK`) and transfers money out of Meera's wallet.
-- **Suggested fix:** Enforce `if (split.user_id !== member.userId) throw forbidden('Only the debtor can settle this split');` and pass `member` to `transfer()`.
+2. SQL injection in `listSplits` sort direction
+   - File: `src/lib/wallet/splits.ts:66-77`
+   - What's wrong: `column` is checked against `SORTABLE`, but `direction` (`sort.split(' ')`) is put straight into ``ORDER BY s.${column} ${direction}`` without checking if it's `asc` or `desc`.
+   - Input that breaks it: `GET /api/splits?sort=created_at%20desc,(SELECT%201/0)` or `GET /api/splits?sort=created_at%20abc` (500 SQL syntax error).
+   - Fix: Only allow `asc` or `desc` (case-insensitive) and reject anything else with 422.
 
-### Issue 2 — SQL Injection in `listSplits` via unvalidated `direction`
-- **File & Line:** `src/lib/wallet/splits.ts:66-77`
-- **What's wrong:** `const [column, direction = 'desc'] = sort.split(' ');` validates `column` against `SORTABLE`, but interpolates `direction` directly into ``ORDER BY s.${column} ${direction}`` without allowlisting `'asc'` / `'desc'`.
-- **Concrete breaking request:** `GET /api/splits?sort=created_at%20desc,(SELECT%20CASE%20WHEN%201=1%20THEN%201%20ELSE%201/0%20END)` executes arbitrary SQL inside `ORDER BY` (or `GET /api/splits?sort=created_at%20invalid` throws a `500` SQLite syntax error).
-- **Suggested fix:** Validate `const dir = direction.toLowerCase(); if (dir !== 'asc' && dir !== 'desc') throw unprocessable('Invalid sort direction');` (and map `column` through a static `Record<string, string>`).
+3. Double-settle race condition / non-atomic update
+   - File: `src/lib/wallet/splits.ts:91-100`
+   - What's wrong: `settleSplit` checks `if (split.settled_at)` outside a transaction, runs `await transfer(...)`, and only updates `settled_at` afterwards. If someone double-clicks Settle, both requests see `settled_at = null` and transfer the money twice. Also if `settleStmt` fails after `transfer()`, the split stays unsettled.
+   - Input that breaks it: Two concurrent `POST /api/splits/1/settle` requests from the debtor both return 200 and debit twice.
+   - Fix: Do the `UPDATE expense_splits SET settled_at = ? WHERE id = ? AND settled_at IS NULL` check and the wallet debit/credit inside one `IMMEDIATE` transaction.
 
-### Issue 3 — Double-settle race condition & non-atomic `transfer()` + `settleStmt`
-- **File & Line:** `src/lib/wallet/splits.ts:91-100`
-- **What's wrong:** `settleSplit` reads `split.settled_at` outside any transaction, awaits `transfer()` (which commits its own transaction), and only *then* runs `settleStmt.run(nowIso(), splitId)`. Two concurrent `POST /api/splits/1/settle` requests (e.g. a double-click) both see `settled_at === null` and both execute `transfer()`, charging the debtor twice. Also, if `settleStmt` fails after `transfer()`, the split stays unsettled despite payment.
-- **Concrete breaking request:** Send two simultaneous `POST /api/splits/1/settle` requests as the debtor; both return `200 OK` and debit the debtor's wallet twice.
-- **Suggested fix:** Perform the split claim/update (`UPDATE expense_splits SET settled_at = ? WHERE id = ? AND settled_at IS NULL`) and the ledger debit/credit **atomically inside one `tx()`** (`.immediate()`), checking `changes === 1` before writing ledger entries.
+4. `equalShares` loses or adds 1 paisa on uneven splits
+   - File: `src/lib/wallet/splits.ts:24-27`
+   - What's wrong: It uses `Math.round(totalPaise / count)` for every person.
+   - Input that breaks it: `equalShares(10000, 3)` gives `[3333, 3333, 3333]` (sum is 9999, 1 paisa missing). `equalShares(2000, 3)` gives `[667, 667, 667]` (sum is 2001, 1 paisa extra).
+   - Fix: Use `Math.floor(totalPaise / count)` and distribute the `totalPaise % count` remainder paise across the shares so the total always matches `totalPaise`.
 
-### Issue 4 — `equalShares` loses or creates paise on non-divisible totals
-- **File & Line:** `src/lib/wallet/splits.ts:24-27`
-- **What's wrong:** `Math.round(totalPaise / count)` repeated `count` times does not sum to `totalPaise` whenever `totalPaise % count !== 0`.
-- **Concrete breaking input:** `equalShares(10000, 3)` (₹100 split 3 ways) returns `[3333, 3333, 3333]` (sum `9999`, 1 paisa lost); `equalShares(2000, 3)` returns `[667, 667, 667]` (sum `2001`, 1 extra paisa charged).
-- **Suggested fix:** Use `const base = Math.floor(totalPaise / count); const rem = totalPaise % count;` and add `1` paisa to the first `rem` shares so `shares.reduce((a, b) => a + b, 0) === totalPaise` always holds.
+5. Splitting with only yourself creates an empty split
+   - File: `src/lib/wallet/splits.ts:45-58`
+   - What's wrong: After filtering out `payer.userId`, `others` can be empty, and `createSplit` doesn't check `others.length === 0`.
+   - Input that breaks it: `POST /api/splits` with `{ "expenseId": 1, "participantIds": [3] }` as user 3 inserts 0 rows and returns `shares: []`.
+   - Fix: Throw 422 if `others.length === 0`.
 
-### Issue 5 — Splitting with only yourself produces an empty split (`others.length === 0`)
-- **File & Line:** `src/lib/wallet/splits.ts:45-58`
-- **What's wrong:** After filtering out `payer.userId`, `others` can be empty, yet `createSplit` does not reject it — it inserts 0 rows, writes an audit event, and returns `{ payerShare: amount, shares: [] }`.
-- **Concrete breaking request:** `POST /api/splits` with `{ "expenseId": 1, "participantIds": [3] }` when signed in as user `3`.
-- **Suggested fix:** Add `if (others.length === 0) throw unprocessable('Select at least one teammate to split with');` after filtering `payer.userId`.
+6. Concurrent `createSplit` can create duplicate splits for the same expense
+   - File: `src/lib/wallet/splits.ts:43-54` and `src/lib/db/schema.sql:177-185`
+   - What's wrong: `existingStmt` runs before the transaction and `expense_splits` has no unique constraint on `(expense_id, user_id)`, so two simultaneous `POST /api/splits` calls can both pass and insert duplicate splits.
+   - Input that breaks it: Two concurrent `POST /api/splits` calls for the same `expenseId`.
+   - Fix: Add `UNIQUE (expense_id, user_id)` and run the check + insert inside one `IMMEDIATE` transaction.
 
-### Issue 6 — Concurrent `createSplit` calls can duplicate splits for the same expense
-- **File & Line:** `src/lib/wallet/splits.ts:43-54` and `src/lib/db/schema.sql:177-185`
-- **What's wrong:** `existingStmt` (`SELECT COUNT(*)`) runs outside the insert transaction and `expense_splits` has no `UNIQUE(expense_id, user_id)` constraint, so two concurrent `POST /api/splits` calls for the same `expenseId` both pass the count check and insert duplicate rows.
-- **Concrete breaking request:** Send two concurrent `POST /api/splits` requests with `{ "expenseId": 1, "participantIds": [4, 5] }`.
-- **Suggested fix:** Add `UNIQUE (expense_id, user_id)` in `schema.sql` and run the `existingStmt` check + inserts inside a single `IMMEDIATE` transaction.
+7. Notification uses `shares[1]` for all participants
+   - File: `src/lib/wallet/splits.ts:57-59`
+   - What's wrong: Once `equalShares` distributes remainder paise, `shares[i + 1]` can differ from `shares[1]` by 1 paisa, so some people would get notified with the wrong amount.
+   - Fix: Use `shares[i + 1]` inside the notification loop.
 
-### Issue 7 — `notify()` hardcodes `shares[1]` instead of each participant's share
-- **File & Line:** `src/lib/wallet/splits.ts:57-59`
-- **What's wrong:** The notification loop sends `formatINR(shares[1])` to every participant instead of `formatINR(shares[i + 1])`. Once `equalShares` distributes remainder paise fairly, some participants would be notified of the wrong amount by 1 paisa.
-- **Suggested fix:** Iterate with index `others.forEach(...)` / `entries()` and pass `shares[i + 1]`.
+## Top 3 issues by severity
 
----
+1. Anyone in the team can settle another member's split (Critical) — any teammate can drain another user's wallet without their permission.
+2. SQL injection in `listSplits` (Critical) — the `direction` part of `sort` is not validated and goes directly into the SQL `ORDER BY` string.
+3. Double-settle race condition in `settleSplit` (Critical) — checking `settled_at` outside the transaction and updating it after `transfer()` lets concurrent requests charge the debtor twice.
 
-## 2. Top 3 Issues by Severity
+## Verdict
 
-1. **Unauthorized cross-user debit in `settleSplit` (Critical):** Any member on the team can call `POST /api/splits/:id/settle` to forcibly transfer money out of another teammate's wallet.
-2. **SQL Injection in `listSplits` (Critical):** Unvalidated `direction` in `sort` is interpolated directly into the SQL `ORDER BY` clause, exposing the database to arbitrary SQL expressions.
-3. **Non-atomic `settleSplit` double-charge race (Critical):** Checking `settled_at` outside a transaction and running `transfer()` before updating `settled_at` allows concurrent requests to charge the debtor twice.
+**Request changes.**
+Because of the unauthorized debit in `settleSplit`, the SQL injection in `listSplits`, and the double-charge race condition, this shouldn't be merged until those are fixed and covered by tests.
 
----
+## One thing the author did well
 
-## 3. Verdict
-
-**Request changes.**  
-The three critical issues (unauthorized wallet debit, SQL injection in `ORDER BY`, and double-settlement race condition) plus the paise rounding mismatch in `equalShares` make this unsafe to merge until fixed and covered by integration/concurrency tests.
-
----
-
-## 4. One Thing the Author Did Well
-
-Clean schema and API separation: `expense_splits` enforces `share_paise > 0` at the database level with an index on `(user_id, settled_at)`, route handlers stay thin with `parse(schema, ...)`, and `createSplit` properly deduplicates `participantIds`, filters out the payer, and verifies same-team membership for every participant.
+The `expense_splits` table schema and basic validation are clean (positive check on `share_paise`, index on `(user_id, settled_at)`), and `createSplit` properly removes duplicate `participantIds`, filters out the payer, and verifies that every participant belongs to the same team.
