@@ -171,6 +171,34 @@ db.transaction(() => {
     insWallet.run(id);
   }
 
+  const insProfile = db.prepare(`
+    INSERT INTO employee_profiles (user_id, phone, department, title, employee_code, location, manager_name, emergency_contact, notes)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const profiles: [number, string, string, string, string, string, string, string, string][] = [
+    [1, '9876500001', 'Leadership', 'Owner', 'EMP-001', 'Bengaluru', '', 'Ritu Mehta 9876500091', 'Owns finance and approvals'],
+    [2, '9876500002', 'Finance', 'Finance admin', 'EMP-002', 'Bengaluru', 'Aarav Mehta', 'Nikhil Sharma 9876500092', 'Reviews claims and budgets'],
+    [3, '9876500003', 'Engineering', 'Software engineer', 'EMP-003', 'Bengaluru', 'Diya Sharma', 'Ananya Rao 9876500093', 'Frequent travel for client work'],
+    [4, '9876500004', 'Design', 'Product designer', 'EMP-004', 'Pune', 'Diya Sharma', 'Suresh Nair 9876500094', 'Client workshops and tools'],
+    [5, '9876500005', 'Engineering', 'QA engineer', 'EMP-005', 'Bengaluru', 'Diya Sharma', 'Leela Das 9876500095', 'Training and device claims'],
+    [6, '9876500006', 'Leadership', 'Owner', 'NW-001', 'Hyderabad', '', 'Mehul Iyer 9876500096', 'Northwind owner'],
+    [7, '9876500007', 'Finance', 'Finance admin', 'NW-002', 'Hyderabad', 'Rohan Iyer', 'Pooja Khan 9876500097', 'Northwind finance'],
+    [8, '9876500008', 'Engineering', 'Backend engineer', 'NW-003', 'Hyderabad', 'Sana Khan', 'Imran Joshi 9876500098', 'Conference travel'],
+  ];
+  for (const row of profiles) insProfile.run(...row);
+
+  const insSub = db.prepare(`
+    INSERT INTO subscriptions (team_id, user_id, name, vendor, cost_paise, currency, billing_cycle, renewal_on, status, notes)
+    VALUES (?, ?, ?, ?, ?, 'INR', ?, ?, ?, ?)
+  `);
+  insSub.run(1, 3, 'GitHub Team', 'GitHub', 450_00, 'monthly', '2026-12-28', 'active', 'Engineering seat');
+  insSub.run(1, 4, 'Figma Professional', 'Figma', 1249_00, 'monthly', '2026-12-22', 'active', 'Design seat');
+  insSub.run(1, 4, 'Adobe Creative Cloud', 'Adobe', 4299_00, 'monthly', '2026-12-30', 'unused', 'No recent design claims for this tool');
+  insSub.run(1, 5, 'Notion Plus', 'Notion', 1682_40, 'monthly', '2026-12-25', 'active', 'QA workspace');
+  insSub.run(1, 2, 'Slack Pro', 'Slack', 7200_00, 'yearly', '2027-03-01', 'active', 'Company chat');
+  insSub.run(2, 8, 'Vercel Pro', 'Vercel', 20_00, 'monthly', '2026-12-30', 'active', 'Hosting');
+
+
   const insExpense = db.prepare(`
     INSERT INTO expenses (team_id, user_id, amount_paise, original_amount, currency, fx_rate, category, merchant, description,
                           spent_on, status, submitted_at, decided_by, decided_at, decision_note, reimbursed_at, created_at, updated_at)
