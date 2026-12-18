@@ -172,3 +172,40 @@ CREATE TABLE IF NOT EXISTS daily_reports (
   mtd_total    INTEGER NOT NULL,
   generated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS wallet_limits (
+  user_id            INTEGER PRIMARY KEY REFERENCES users(id),
+  daily_limit_paise  INTEGER NOT NULL CHECK (daily_limit_paise >= 0 AND daily_limit_paise <= 50000000),
+  updated_by         INTEGER REFERENCES users(id),
+  updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS money_requests (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id       INTEGER NOT NULL REFERENCES teams(id),
+  requester_id  INTEGER NOT NULL REFERENCES users(id),
+  payer_id      INTEGER NOT NULL REFERENCES users(id),
+  amount_paise  INTEGER NOT NULL CHECK (amount_paise > 0),
+  memo          TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'declined', 'cancelled', 'expired')),
+  expires_at    TEXT NOT NULL,
+  responded_at  TEXT,
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_money_requests_payer ON money_requests(payer_id, status);
+CREATE INDEX IF NOT EXISTS idx_money_requests_requester ON money_requests(requester_id, status);
+
+CREATE TABLE IF NOT EXISTS scheduled_transfers (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id        INTEGER NOT NULL REFERENCES teams(id),
+  sender_id      INTEGER NOT NULL REFERENCES users(id),
+  recipient_id   INTEGER NOT NULL REFERENCES users(id),
+  amount_paise   INTEGER NOT NULL CHECK (amount_paise > 0),
+  memo           TEXT NOT NULL DEFAULT '',
+  scheduled_for  TEXT NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'executed', 'cancelled', 'failed')),
+  failure_reason TEXT,
+  executed_at    TEXT,
+  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sched_transfers_due ON scheduled_transfers(status, scheduled_for);

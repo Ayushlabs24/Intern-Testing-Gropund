@@ -15,6 +15,11 @@ describe('wallet amounts', () => {
     assert.equal(parseRupeesToPaise('1,250.50'), 125050);
     assert.equal(parseRupeesToPaise('₹ 99'), 9900);
   });
+  test('B-3: preserves exact paise for IEEE-754 tricky decimals', () => {
+    assert.equal(parseRupeesToPaise(19.99), 1999);
+    assert.equal(parseRupeesToPaise('1.13'), 113);
+    assert.equal(parseRupeesToPaise('2.30'), 230);
+  });
   test('rejects junk', () => {
     assert.throws(() => parseRupeesToPaise('abc'));
     assert.throws(() => parseRupeesToPaise(-5));
@@ -44,6 +49,12 @@ describe('wallet', () => {
     await assert.rejects(wallet.transfer(members.m3, 'member3@test.co', '1', ''), /yourself/);
   });
 
+  test('B-2: cannot transfer to yourself using different email casing', async () => {
+    const before = wallet.getBalance(3);
+    await assert.rejects(wallet.transfer(members.m3, 'MEMBER3@test.co', '100', ''), /yourself/);
+    assert.equal(wallet.getBalance(3), before);
+  });
+
   test('cannot overdraw', async () => {
     await assert.rejects(wallet.withdraw(members.m3, '4999', 1), /Insufficient/);
   });
@@ -59,6 +70,44 @@ describe('wallet', () => {
       balance_after: number;
     };
     assert.equal(last.balance_after, wallet.getBalance(3));
+  });
+
+  test('B-1: concurrent withdrawals cannot overdraw the wallet', async () => {
+    const balance = wallet.getBalance(3);
+    assert.ok(balance > 0);
+    const amountRupees = (balance / 100).toFixed(2);
+    const results = await Promise.allSettled([
+      wallet.withdraw(members.m3, amountRupees, 1),
+      wallet.withdraw(members.m3, amountRupees, 1),
+      wallet.withdraw(members.m3, amountRupees, 1),
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    assert.equal(fulfilled.length, 1);
+    assert.equal(wallet.getBalance(3), 0);
+  });
+
+  test('W-E1: statement uses IST month boundaries (00:30 IST on 1st belongs to new month)', () => {
+    // 2027-01-01 00:30 IST === 2026-12-31 19:00:00.000Z
+    db.prepare(
+      `INSERT INTO ledger_entries (user_id, amount_paise, kind, memo, balance_after, created_by, created_at)
+       VALUES (4, 1234, 'topup', 'IST midnight test', 51234, 2, '2026-12-31T19:00:00.000Z')`,
+    ).run();
+    const dec = wallet.statement(4, '2026-12');
+    const jan = wallet.statement(4, '2027-01');
+    assert.equal(dec.entries.some((e) => e.memo === 'IST midnight test'), false);
+    assert.equal(jan.entries.some((e) => e.memo === 'IST midnight test'), true);
+  });
+
+  test('B-4: admins cannot view another team member wallet or nonexistent user', () => {
+    assert.throws(() => wallet.getTeamWallet(members.outsider, 3), /not allowed|Forbidden|another team/i);
+    assert.throws(() => wallet.getTeamWallet(members.admin, 999999), /not found/i);
+    const sameTeam = wallet.getTeamWallet(members.admin, 3);
+    assert.equal(sameTeam.userId, 3);
+  });
+
+  test('W-E4: invalid non-numeric cursor returns Invalid cursor instead of 500', () => {
+    const badCursor = Buffer.from('[true]', 'utf8').toString('base64url');
+    assert.throws(() => wallet.getLedger(3, badCursor), /Invalid cursor/);
   });
 });
 

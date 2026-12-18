@@ -10,6 +10,7 @@ export type Action =
   | 'expense.view_team'
   | 'wallet.topup'
   | 'wallet.view_team'
+  | 'wallet.limit_set'
   | 'budget.manage'
   | 'report.view_team'
   | 'team.invite'
@@ -23,6 +24,7 @@ const MIN_ROLE: Record<Action, Role> = {
   'expense.view_team': 'admin',
   'wallet.topup': 'admin',
   'wallet.view_team': 'admin',
+  'wallet.limit_set': 'owner',
   'budget.manage': 'admin',
   'report.view_team': 'member',
   'team.invite': 'admin',
