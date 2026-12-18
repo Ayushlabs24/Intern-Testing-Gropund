@@ -1,38 +1,33 @@
-# Postmortem: INC-2291 — Users Can't Add Expenses in the Evening (`POSTMORTEM-VINAY.md`)
+# Incident Postmortem: INC-2291 - Vinay
 
-**Author:** Vinay  
-**Severity:** P2  
-**Incident Window:** Daily 20:00–21:00 IST (14:30–15:30 UTC), escalating toward month-end  
+Ticket: INC-2291 (Users can't add expenses around 8-9 PM IST)
 
----
+## 1. Root causes
 
-## 1. Root Cause(s)
+1. The nightly report script locks the SQLite database for 17 to 52 minutes:
+   - `ops/crontab` line 3 runs `npm run report` (`scripts/daily-report.ts`) every day at `30 14 * * *` (14:30 UTC = 8:00 PM IST).
+   - `scripts/daily-report.ts` line 32 opens one `BEGIN IMMEDIATE` transaction and loops over all 18,490 users (`for (const user of users)`).
+   - Inside that loop, `mtdStmt` (`WHERE created_at >= ? AND user_id = ?`) only has `idx_expenses_created_at` (on `created_at` alone, seen in `db-stats.txt` line 32), so it scans all month-to-date rows for every single user (58 ms per user in `db-stats.txt` line 37).
+   - Because of that, the lock lasted 1,067,598 ms (~17m47s) on Dec 8 (`logs/report-cron.log` line 114) and 3,125,128 ms (~52m05s) on Nov 30 (`logs/report-cron.log` line 90). That matches why it was nearly an hour at month-end and shorter at the start of December (135s on Dec 1).
 
-1. **Nightly report cron holds a single long-running SQLite write lock (`BEGIN IMMEDIATE`):**
-   - `ops/crontab:3` runs `npm run report` (`scripts/daily-report.ts`) daily at `30 14 * * *` (**14:30 UTC = 20:00 IST**).
-   - `scripts/daily-report.ts:32-39` wraps a loop over **all 18,490 users** inside one `db.exec('BEGIN IMMEDIATE')` transaction.
-   - Inside that lock, `mtdStmt` (`WHERE created_at >= ? AND user_id = ?`) uses `idx_expenses_created_at` (`db-stats.txt:32`, `(created_at)` only — not `(user_id, created_at)`), scanning all month-to-date rows per user (`58 ms` per user on Dec 8 in `db-stats.txt:37`).
-   - Consequently, the job held the SQLite write lock for **`1,067,598 ms` (~17m47s)** on Dec 8 (`logs/report-cron.log:114`) and **`3,125,128 ms` (~52m05s)** on Nov 30 (`logs/report-cron.log:90`), explaining why the outage was ~1 hour at month-end and shorter at the start of December (`135s` on Dec 1).
-2. **`DB_BUSY_TIMEOUT=5` (5 milliseconds, not 5 seconds) + `journal_mode=delete`:**
-   - `prod-env.txt:6` sets `DB_BUSY_TIMEOUT=5`, which `src/lib/db/index.ts:18` passes as `timeout: 5` **ms** to `better-sqlite3`.
-   - `db-stats.txt:20` shows `PRAGMA journal_mode` is `delete`. While `daily-report` holds `BEGIN IMMEDIATE`, `GET` reads succeed (until commit/spill), whereas `POST /api/expenses` requires a write lock and fails immediately in `5–9 ms` with `SQLITE_BUSY: database is locked` (`logs/app-2026-12-08.log`: **4,572** `POST` 500s vs **7** `GET` 500s between `14:30:00` and `14:47:45` UTC).
-   - Additionally, `src/lib/client/api.ts:5-9` retries `POST` requests up to 5 times on `500`, amplifying each user click into multiple `SQLITE_BUSY` errors.
+2. `DB_BUSY_TIMEOUT=5` is 5 milliseconds, not 5 seconds, and `journal_mode` is `delete`:
+   - `prod-env.txt` line 6 has `DB_BUSY_TIMEOUT=5`, which `src/lib/db/index.ts` line 18 passes directly as milliseconds to `better-sqlite3`.
+   - `db-stats.txt` line 20 shows `PRAGMA journal_mode` is `delete`. While `daily-report.ts` holds `BEGIN IMMEDIATE`, `GET` requests mostly still work, while `POST /api/expenses` fails immediately in 5-9 ms with `SQLITE_BUSY: database is locked` (`logs/app-2026-12-08.log` has 4,572 `POST` 500s vs 7 `GET` 500s between 14:30:00 and 14:47:45 UTC).
+   - Also `src/lib/client/api.ts` retries `POST` requests up to 5 times on 500s, which turned one user click (like `uid=1470` at `14:30:01.124Z`) into multiple 500 errors.
 
-## 2. Immediate Mitigation (Today, Minimal Risk)
-1. Set `DB_BUSY_TIMEOUT=5000` in `/srv/ledgerly/.env.production` (replaces 5 ms with 5 s).
-2. Move the `npm run report` cron in `ops/crontab` from `30 14 * * *` (8:00 PM IST peak) to off-peak night hours (e.g., `0 21 * * *` UTC = 2:30 AM IST).
-3. Enable `PRAGMA journal_mode = WAL;` on `data/app.db` so readers never block writers.
+## 2. Immediate mitigation (today)
+- Change `DB_BUSY_TIMEOUT=5000` in `/srv/ledgerly/.env.production` so writes wait up to 5 seconds instead of failing in 5 ms.
+- Move the `npm run report` cron in `ops/crontab` from `30 14 * * *` (8 PM IST) to late night (e.g., `0 21 * * *` UTC = 2:30 AM IST).
+- Run `PRAGMA journal_mode = WAL;` on `data/app.db`.
 
-## 3. Permanent Fix
-1. **Replace the 18,490-query loop in `scripts/daily-report.ts` with a single `GROUP BY user_id` aggregation** (`SELECT user_id, COUNT(*), COALESCE(SUM(amount_paise), 0) FROM expenses WHERE created_at >= ? GROUP BY user_id`), or add `CREATE INDEX idx_expenses_user_created ON expenses(user_id, created_at)` and read outside `BEGIN IMMEDIATE` before a fast bulk write.
-2. **Set `PRAGMA journal_mode = WAL` and `tx()` `.immediate()`** in `src/lib/db/index.ts`.
-3. **Stop retrying non-idempotent `POST` requests** in `src/lib/client/api.ts`.
+## 3. Permanent fix
+- Replace the 18,490-query loop in `scripts/daily-report.ts` with a single `GROUP BY user_id` query (`SELECT user_id, COUNT(*), COALESCE(SUM(amount_paise), 0) FROM expenses WHERE created_at >= ? GROUP BY user_id`) and add an index on `expenses(user_id, created_at)`. Do the read outside `BEGIN IMMEDIATE` and only lock briefly for the inserts.
+- Enable `journal_mode = WAL` in `src/lib/db/index.ts` and stop retrying non-idempotent `POST` requests in `src/lib/client/api.ts`.
 
 ## 4. Prevention
-- Alert on `5xx` rate > 1% or any `SQLITE_BUSY` error in app logs (caught 4,579 errors on Dec 8 immediately).
-- Alert when cron job duration exceeds 60s (`report-cron.log` grew linearly from 96s on Nov 1 to 3,125s on Nov 30 with no alert).
-- Add a startup config check asserting `DB_BUSY_TIMEOUT >= 1000`.
+- Add alerts on 5xx error spikes or `SQLITE_BUSY` errors in the app logs.
+- Alert if `daily-report` takes more than 60 seconds (it grew from 96s on Nov 1 to 3,125s on Nov 30 without anyone noticing).
+- Validate `DB_BUSY_TIMEOUT` on startup so a misconfigured small number fails loudly.
 
-## 5. The Postgres Question
-**No — we do not need to migrate to Postgres right now.**  
-Our traffic is modest (`~18,490` users, CPU `<25%` per `TICKET.md`), and SQLite was not overwhelmed by user traffic; it was self-inflicted by holding `BEGIN IMMEDIATE` for 18–52 minutes to run 18,490 unindexed queries, combined with `DB_BUSY_TIMEOUT=5` ms and `delete` journal mode. Fixing the report query + index + `WAL` mode keeps us well within single-VM SQLite capacity at zero migration cost or complexity.
+## 5. Do we need to migrate to Postgres?
+No, not right now. Our load is ~18,490 users and VM CPU stays under 25%. SQLite wasn't failing from normal user traffic—it failed because one cron job held a write lock for 18-52 minutes while `DB_BUSY_TIMEOUT` was 5 ms in `delete` journal mode. Fixing the report query, adding the index, and turning on `WAL` mode solves it on the current VM.
