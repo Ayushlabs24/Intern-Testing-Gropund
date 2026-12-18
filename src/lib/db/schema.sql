@@ -190,3 +190,34 @@ CREATE TABLE IF NOT EXISTS expense_captures (
 );
 CREATE INDEX IF NOT EXISTS idx_expense_captures_user ON expense_captures(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_expense_captures_invoice ON expense_captures(team_id, invoice_number);
+
+-- Owner-facing employee profile used by Employee Financial Management.
+CREATE TABLE IF NOT EXISTS employee_profiles (
+  user_id            INTEGER PRIMARY KEY REFERENCES users(id),
+  phone              TEXT NOT NULL DEFAULT '',
+  department         TEXT NOT NULL DEFAULT '',
+  title              TEXT NOT NULL DEFAULT '',
+  employee_code      TEXT NOT NULL DEFAULT '',
+  location           TEXT NOT NULL DEFAULT '',
+  manager_name       TEXT NOT NULL DEFAULT '',
+  emergency_contact  TEXT NOT NULL DEFAULT '',
+  notes              TEXT NOT NULL DEFAULT '',
+  updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id        INTEGER NOT NULL REFERENCES teams(id),
+  user_id        INTEGER NOT NULL REFERENCES users(id),
+  name           TEXT NOT NULL,
+  vendor         TEXT NOT NULL,
+  cost_paise     INTEGER NOT NULL CHECK (cost_paise > 0),
+  currency       TEXT NOT NULL DEFAULT 'INR',
+  billing_cycle  TEXT NOT NULL CHECK (billing_cycle IN ('monthly', 'quarterly', 'yearly')),
+  renewal_on     TEXT NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'unused', 'cancelled')),
+  notes          TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_team_user ON subscriptions(team_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_renewal ON subscriptions(team_id, renewal_on);

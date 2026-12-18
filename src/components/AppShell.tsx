@@ -30,14 +30,16 @@ export function isAdmin(me: Me | null): boolean {
   return me?.role === 'admin' || me?.role === 'owner';
 }
 
-const NAV = [
+const NAV: { href: string; label: string; ownerOnly?: boolean }[] = [
   { href: '/', label: 'Dashboard' },
+  { href: '/assistant', label: 'Assistant' },
   { href: '/expenses', label: 'Expenses' },
   { href: '/wallet', label: 'Wallet' },
   { href: '/budgets', label: 'Budgets' },
   { href: '/reports', label: 'Reports' },
   { href: '/recurring', label: 'Recurring' },
   { href: '/team', label: 'Team' },
+  { href: '/employees', label: 'Employees', ownerOnly: true },
 ];
 
 export default function AppShell({ children }: { children: ReactNode }) {
@@ -80,7 +82,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <div className="shell">
         <nav className="sidebar">
           <div className="brand">Ledgerly</div>
-          {NAV.map((item) => (
+          {NAV.filter((item) => !item.ownerOnly || me?.role === 'owner').map((item) => (
             <Link
               key={item.href}
               href={item.href}

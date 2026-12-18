@@ -62,6 +62,8 @@ draft → submitted → approved → reimbursed
 - Recurring expenses create a draft claim each month, with catch-up for missed runs. Series can be paused and resumed.
 - Invites by email with a `/join` link. Admins can invite members. Only owners can invite admins, change roles, or remove members.
 - In-app notifications with an unread badge. Owners can read the audit log through `/api/audit`.
+- Owner-only Employee Management: profiles, claim history, calendars, assigned subscriptions, and a retrieval-backed assistant that answers in natural language with the underlying figures.
+- Financial Assistant for every role: RAG over the Ledgerly records the signed-in person is allowed to see, then a local Ollama model writes a natural-language answer with summaries, budget checks, unusual spend, forecasts, period comparisons, and recommendations. Members see personal figures; admins and owners see company budgets, departments, subscriptions, and cash flow.
 
 ---
 
@@ -70,6 +72,7 @@ draft → submitted → approved → reimbursed
 | Page | Route | What it does |
 |---|---|---|
 | Dashboard | `/` | Wallet balance, monthly spend, pending approvals, budgets to watch, my recent claims, notifications. Admins also see an approval queue. |
+| Assistant | `/assistant` | Role-aware RAG assistant. Retrieves permitted Ledgerly records and uses local Ollama to answer spend, budget, reimbursement, department, subscription, cash-flow, and forecast questions. |
 | Expenses | `/expenses` | Claim list, filters, new claim form, and bulk approve for admins. |
 | Expense detail | `/expenses/[id]` | Claim fields, status history, submit / edit / delete, and approve / reject / reimburse. |
 | Wallet | `/wallet` | Balance, monthly statement, ledger, teammate transfers, bank accounts, withdrawals. |
@@ -77,6 +80,8 @@ draft → submitted → approved → reimbursed
 | Reports | `/reports` | Monthly summary, top categories, spend trend, and member breakdown. |
 | Recurring | `/recurring` | Create, pause, and resume monthly series. |
 | Team | `/team` | Members, roles, invites, petty-cash advances, and member ledgers. |
+| Employees | `/employees` | Owner-only roster, subscriptions, unused-subscription review, and natural-language finance questions. |
+| Employee | `/employees/[userId]` | Owner-only profile, spending patterns, expense calendar, claims, reimbursements, and assigned subscriptions. |
 | Join | `/join?token=…` | Accept an invite, enter a name, and land on the dashboard. No sidebar. |
 
 Use **Switch user** at the bottom of the sidebar to act as different demo people.
@@ -119,6 +124,8 @@ Roles, from least to most powerful: **member**, **admin**, **owner**. A team mus
 | See team-wide reports and member ledgers | No | Yes | Yes |
 | Invite admins, change roles, remove members | No | No | Yes |
 | Read the audit log | No | No | Yes |
+| Use the Financial Assistant on data allowed by role | Yes | Yes | Yes |
+| Open Employee Management, calendars, subscriptions, and the employee finance assistant | No | No | Yes |
 
 Members see only their own claims. Admins and owners see every claim in their team. Nobody can see or act on another team's data.
 
@@ -151,6 +158,8 @@ Browser (src/app/**/page.tsx)
 | Recurring | `src/lib/recurring` | Monthly series and the daily claim-creation job |
 | Notifications | `src/lib/notifications` | In-app notifications; email is simulated |
 | Audit | `src/lib/audit` | Append-only audit log |
+| Employees | `src/lib/employees` | Owner profiles, calendars, subscriptions, and retrieval-backed answers |
+| Assistant | `src/lib/assistant` | Role-scoped RAG over Ledgerly records, Ollama answers, anomaly flags, forecasts, and recommendations |
 | FX | `src/lib/fx` | Rates from `data/fx-rates.json` |
 | Database | `src/lib/db` | SQLite connection, schema, transactions |
 
@@ -174,7 +183,7 @@ Browser (src/app/**/page.tsx)
 Production cron also takes a weekly SQLite backup (`ops/crontab`).
 
 ### Main tables
-`users`, `teams`, `team_members`, `invites`, `expenses`, `expense_events`, `wallets`, `ledger_entries`, `bank_accounts`, `budgets`, `budget_alerts`, `recurring_expenses`, `notifications`, `audit_log`, `daily_reports`. Schema: `src/lib/db/schema.sql`.
+`users`, `teams`, `team_members`, `invites`, `expenses`, `expense_events`, `wallets`, `ledger_entries`, `bank_accounts`, `budgets`, `budget_alerts`, `recurring_expenses`, `notifications`, `audit_log`, `daily_reports`, `employee_profiles`, `subscriptions`. Schema: `src/lib/db/schema.sql`.
 
 ---
 
@@ -204,11 +213,13 @@ Production cron also takes a weekly SQLite backup (`ops/crontab`).
 
 ## Getting started
 
-Requires **Node.js 20 or newer**.
+Requires **Node.js 20 or newer**. The Financial Assistant also needs a local [Ollama](https://ollama.com) install with `llama3` and `nomic-embed-text`.
 
 ```bash
 npm install
 cp .env.example .env.local
+ollama pull llama3
+ollama pull nomic-embed-text
 npm run seed        # creates data/app.db with two demo teams
 npm run dev         # http://localhost:3000
 ```

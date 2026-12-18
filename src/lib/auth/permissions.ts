@@ -15,7 +15,10 @@ export type Action =
   | 'team.invite'
   | 'team.change_role'
   | 'team.remove_member'
-  | 'audit.view';
+  | 'audit.view'
+  | 'employees.view'
+  | 'subscription.manage'
+  | 'assistant.use';
 
 const MIN_ROLE: Record<Action, Role> = {
   'expense.approve': 'admin',
@@ -29,6 +32,9 @@ const MIN_ROLE: Record<Action, Role> = {
   'team.change_role': 'owner',
   'team.remove_member': 'owner',
   'audit.view': 'owner',
+  'employees.view': 'owner',
+  'subscription.manage': 'owner',
+  'assistant.use': 'member',
 };
 
 export function atLeast(role: Role, min: Role): boolean {

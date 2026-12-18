@@ -8,6 +8,9 @@ This is the product specification.
 - Roles, from least to most powerful: **member**, **admin**, **owner**.
 - Admins can approve, reject and reimburse claims, advance petty cash, manage budgets and invite members.
 - Only owners can change roles, remove members, invite admins and read the audit log.
+- Only owners can open Employee Management: profiles, employee calendars, assigned subscriptions, and the employee finance assistant. Members and admins receive HTTP 403.
+- Every signed-in member can use the Financial Assistant. Members receive answers about their own expenses, budgets, reimbursements and wallet. Admins and owners receive company budgets, department spend, employee expenses, subscriptions, cash flow and forecasts. Nobody receives another team's data.
+- The Financial Assistant retrieves those permitted Ledgerly records first, then a local Ollama model writes the natural-language answer from the retrieved records only.
 - A team must always have at least one owner.
 - **Nobody can see or act on anything that belongs to another team.** That covers claims, wallets, ledgers, budgets and reports.
 
