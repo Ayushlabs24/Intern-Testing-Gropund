@@ -3,7 +3,7 @@ import { requirePermission, requireSameTeam } from '../auth/permissions';
 import { loadMember, type Member } from '../auth/session';
 import { badRequest, notFound, unprocessable } from '../core/errors';
 import { formatINR } from '../core/money';
-import { monthBounds, addMonthsToMonth } from '../core/time';
+import { monthBoundsUtcIso } from '../core/time';
 import { tx } from '../db';
 import { notify } from '../notifications/service';
 import { parseRupeesToPaise } from './amount';
@@ -16,6 +16,17 @@ export function getBalance(userId: number): number {
 
 export function getLedger(userId: number, cursor?: string) {
   return listEntries(userId, cursor);
+}
+
+/** Team-scoped wallet & ledger lookup for self or team admins/owners. */
+export function getTeamWallet(actor: Member, targetUserId: number, cursor?: string) {
+  if (targetUserId !== actor.userId) {
+    requirePermission(actor, 'wallet.view_team');
+    const target = loadMember(targetUserId);
+    if (!target) throw notFound('Member');
+    requireSameTeam(actor, target.teamId);
+  }
+  return { userId: targetUserId, balancePaise: getBalance(targetUserId), ledger: getLedger(targetUserId, cursor) };
 }
 
 /**
@@ -44,17 +55,17 @@ export async function topUp(actor: Member, targetUserId: number, amountInput: un
   requireSameTeam(actor, target.teamId);
 
   const amount = parseRupeesToPaise(amountInput);
-  const wallet = getWallet(targetUserId);
-  const entryId = tx(() =>
-    writeEntry({
+  const entryId = tx(() => {
+    const wallet = getWallet(targetUserId);
+    return writeEntry({
       userId: targetUserId,
       amount,
       balanceAfter: wallet.balance_paise + amount,
       kind: 'topup',
       memo: memo || 'Petty cash advance',
       createdBy: actor.userId,
-    }),
-  );
+    });
+  });
 
   audit(actor, 'wallet.topup', 'ledger_entry', entryId, { to: targetUserId, amount });
   await notify(targetUserId, 'wallet.topup', `${actor.name} added ${formatINR(amount)} to your wallet`, memo, '/wallet');
@@ -65,19 +76,20 @@ export async function topUp(actor: Member, targetUserId: number, amountInput: un
 export async function transfer(sender: Member, toEmail: string, amountInput: unknown, memo: string) {
   const amount = parseRupeesToPaise(amountInput);
   const email = toEmail.trim();
-  if (email === sender.email) throw badRequest('You cannot transfer money to yourself');
+  if (email.toLowerCase() === sender.email.toLowerCase()) throw badRequest('You cannot transfer money to yourself');
 
   const recipient = findUserByEmail(email);
   if (!recipient) throw notFound('No teammate with that email');
+  if (recipient.id === sender.userId) throw badRequest('You cannot transfer money to yourself');
   const recipientMember = loadMember(recipient.id);
   if (!recipientMember) throw notFound('No teammate with that email');
   requireSameTeam(sender, recipientMember.teamId);
 
-  const from = getWallet(sender.userId);
-  const to = getWallet(recipient.id);
-  if (from.balance_paise < amount) throw unprocessable('Insufficient wallet balance');
-
   const transferId = tx(() => {
+    const from = getWallet(sender.userId);
+    const to = getWallet(recipient.id);
+    if (from.balance_paise < amount) throw unprocessable('Insufficient wallet balance');
+
     const outId = writeEntry({
       userId: sender.userId,
       amount: -amount,
@@ -109,14 +121,13 @@ export async function transfer(sender: Member, toEmail: string, amountInput: unk
 /** Pays out wallet money to one of the member's verified bank accounts. */
 export async function withdraw(member: Member, amountInput: unknown, bankAccountId: number) {
   const amount = parseRupeesToPaise(amountInput);
-  const wallet = getWallet(member.userId);
-  if (wallet.balance_paise < amount) throw unprocessable('Insufficient wallet balance');
-
   const account = getBankAccount(bankAccountId, member.userId);
   const branch = await lookupIfsc(account.ifsc);
 
-  const entryId = tx(() =>
-    writeEntry({
+  const entryId = tx(() => {
+    const wallet = getWallet(member.userId);
+    if (wallet.balance_paise < amount) throw unprocessable('Insufficient wallet balance');
+    return writeEntry({
       userId: member.userId,
       amount: -amount,
       balanceAfter: wallet.balance_paise - amount,
@@ -125,8 +136,8 @@ export async function withdraw(member: Member, amountInput: unknown, bankAccount
       refId: account.id,
       memo: `To ${branch.bank} ••${account.account_last4}`,
       createdBy: member.userId,
-    }),
-  );
+    });
+  });
 
   audit(member, 'wallet.withdraw', 'ledger_entry', entryId, { amount, bankAccountId });
   return { entryId, balance: getBalance(member.userId) };
@@ -134,9 +145,7 @@ export async function withdraw(member: Member, amountInput: unknown, bankAccount
 
 /** Month statement: opening balance, every entry, closing balance. */
 export function statement(userId: number, month: string) {
-  const { first } = monthBounds(month);
-  const fromIso = `${first}T00:00:00.000Z`;
-  const toIso = `${monthBounds(addMonthsToMonth(month, 1)).first}T00:00:00.000Z`;
+  const { fromIso, toIso } = monthBoundsUtcIso(month);
 
   const opening = balanceBefore(userId, fromIso);
   const entries = entriesBetween(userId, fromIso, toIso);

@@ -19,5 +19,5 @@ export function parseRupeesToPaise(input: unknown): number {
     throw badRequest(`A single wallet operation is limited to ₹${MAX_WALLET_OPERATION_RUPEES.toLocaleString('en-IN')}`);
   }
 
-  return Math.floor(n * 100);
+  return Math.round(n * 100);
 }

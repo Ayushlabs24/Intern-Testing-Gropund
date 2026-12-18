@@ -3,9 +3,11 @@
  * see a red banner for a one-off blip.
  */
 export async function fetchWithRetry(input: RequestInfo | URL, init?: RequestInit, retries = 5): Promise<Response> {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const maxRetries = method === 'GET' || method === 'HEAD' || method === 'OPTIONS' ? retries : 0;
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(input, init);
-    if (res.ok || res.status < 500 || attempt >= retries) return res;
+    if (res.ok || res.status < 500 || attempt >= maxRetries) return res;
   }
 }
 

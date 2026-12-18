@@ -1,5 +1,6 @@
 import { db, nowIso } from '../db';
 import { decodeCursor, encodeCursor } from '../core/cursor';
+import { badRequest } from '../core/errors';
 
 export type LedgerKind = 'topup' | 'reimbursement' | 'transfer_in' | 'transfer_out' | 'withdrawal' | 'adjustment';
 
@@ -73,11 +74,13 @@ const firstPageStmt = db.prepare(`${SELECT_ENTRY} WHERE l.user_id = ? ORDER BY l
 const nextPageStmt = db.prepare(`${SELECT_ENTRY} WHERE l.user_id = ? AND l.id < ? ORDER BY l.id DESC LIMIT ?`);
 
 export function listEntries(userId: number, cursor?: string) {
-  const rows = (
-    cursor
-      ? nextPageStmt.all(userId, decodeCursor<[number]>(cursor, 1)[0], LEDGER_PAGE)
-      : firstPageStmt.all(userId, LEDGER_PAGE)
-  ) as LedgerEntry[];
+  let cursorId: number | undefined;
+  if (cursor) {
+    const [id] = decodeCursor<[number]>(cursor, 1);
+    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) throw badRequest('Invalid cursor');
+    cursorId = id;
+  }
+  const rows = (cursorId !== undefined ? nextPageStmt.all(userId, cursorId, LEDGER_PAGE) : firstPageStmt.all(userId, LEDGER_PAGE)) as LedgerEntry[];
   const last = rows[rows.length - 1];
   return { items: rows, nextCursor: rows.length === LEDGER_PAGE && last ? encodeCursor([last.id]) : null };
 }

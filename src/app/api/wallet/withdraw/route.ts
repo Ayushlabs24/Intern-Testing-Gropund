@@ -11,7 +11,8 @@ const schema = v.object({
 
 export const POST = handle(async (req: NextRequest) => {
   const me = await requireMember();
-  const body = await readJson<Record<string, unknown>>(req);
+  const raw = await readJson<unknown>(req);
+  const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const input = parse(schema, { ...body, amount: body.amount === undefined ? undefined : String(body.amount) });
   return json(await withdraw(me, input.amount, input.bankAccountId), 201);
 });
