@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { isAdmin, useMe } from '@/components/AppShell';
-import ExpenseForm, { type ExpenseFormValues } from '@/components/ExpenseForm';
+import type { ExpenseFormValues } from '@/components/ExpenseForm';
+import SmartExpenseCapture from '@/components/SmartExpenseCapture';
 import { Empty, ErrorBox, Money, StatusBadge } from '@/components/ui';
 import { api, post, qs } from '@/lib/client/api';
 import { formatDate } from '@/lib/client/format';
@@ -96,10 +97,14 @@ function ExpensesPage() {
       </div>
 
       {showForm && (
-        <section className="card" style={{ marginBottom: 16 }}>
-          <h2>New expense</h2>
-          <ExpenseForm onSave={create} onCancel={() => setShowForm(false)} />
-        </section>
+        <SmartExpenseCapture
+          onSaveManual={create}
+          onCreated={(expense) => {
+            setShowForm(false);
+            router.push(`/expenses/${expense.id}`);
+          }}
+          onCancel={() => setShowForm(false)}
+        />
       )}
 
       <section className="card" style={{ marginBottom: 16 }}>

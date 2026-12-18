@@ -10,6 +10,7 @@ import { tx } from '../db';
 import { convertToPaise } from '../fx/rates';
 import { notify } from '../notifications/service';
 import { teamApproverIds } from '../teams/service';
+import { getPaymentDetail, recordStatusChange } from '../payments/service';
 import { creditReimbursement } from '../wallet/service';
 import { isEditable, submissionProblems } from './policy';
 import {
@@ -72,7 +73,7 @@ function loadVisible(member: Member, id: number): Expense {
 
   const isOwn = expense.user_id === member.userId;
   const sameTeam = expense.team_id === member.teamId;
-  if (!isOwn && !(sameTeam || can(member, 'expense.view_team'))) throw notFound('Expense');
+  if (!sameTeam || !(isOwn || can(member, 'expense.view_team'))) throw notFound('Expense');
 
   return expense;
 }
@@ -96,12 +97,14 @@ export function listExpenses(member: Member, raw: Record<string, unknown>) {
 
 export function getExpenseDetail(member: Member, id: number) {
   const expense = loadVisible(member, id);
+  const payment = expense.submitted_at ? getPaymentDetail(member, id) : null;
   return {
     expense,
     events: listEvents(id),
     problems: expense.status === 'draft' || expense.status === 'rejected' ? submissionProblems(expense) : [],
     canEdit: expense.user_id === member.userId && isEditable(expense),
     canDecide: can(member, 'expense.approve') && expense.user_id !== member.userId,
+    payment,
   };
 }
 
@@ -172,6 +175,7 @@ export async function submitExpense(member: Member, id: number): Promise<Expense
   if (problems.length) throw unprocessable('This claim cannot be submitted yet', problems);
 
   recordTransition(expense, 'submitted', member.userId);
+  recordStatusChange(id, member.userId, expense.status, 'submitted');
   audit(member, 'expense.submit', 'expense', id);
 
   const approvers = teamApproverIds(member.teamId).filter((uid) => uid !== member.userId);
@@ -194,6 +198,7 @@ export async function approveExpense(member: Member, id: number, note: string | 
   assertTransition(expense.status, 'approved');
 
   recordTransition(expense, 'approved', member.userId, note);
+  recordStatusChange(id, member.userId, expense.status, 'approved');
   audit(member, 'expense.approve', 'expense', id, { amount: expense.amount_paise });
 
   await notify(
@@ -215,6 +220,7 @@ export async function rejectExpense(member: Member, id: number, note: string): P
   if (!note.trim()) throw unprocessable('Please say why the claim is being rejected');
 
   recordTransition(expense, 'rejected', member.userId, note.trim());
+  recordStatusChange(id, member.userId, expense.status, 'rejected');
   audit(member, 'expense.reject', 'expense', id, { note });
 
   await notify(expense.user_id, 'expense.rejected', 'Your claim was rejected', note, `/expenses/${id}`);
@@ -223,23 +229,32 @@ export async function rejectExpense(member: Member, id: number, note: string): P
 
 export async function reimburseExpense(member: Member, id: number): Promise<Expense> {
   requirePermission(member, 'expense.reimburse');
-  const expense = loadVisible(member, id);
-  assertTransition(expense.status, 'reimbursed');
+  // Visibility check up front (404 for hidden claims). The amount actually
+  // credited is taken only from a fresh read inside the transaction below.
+  loadVisible(member, id);
 
-  tx(() => {
+  const paidPaise = tx(() => {
+    const expense = loadVisible(member, id);
+    assertTransition(expense.status, 'reimbursed');
+    // Authoritative amount from the row the manager approved. The client never
+    // supplies a reimbursement amount, and post-approval edits are blocked.
     creditReimbursement(expense.user_id, expense.amount_paise, expense.id, member.userId);
     recordTransition(expense, 'reimbursed', member.userId);
+    recordStatusChange(expense.id, member.userId, expense.status, 'reimbursed');
+    return expense.amount_paise;
   });
-  audit(member, 'expense.reimburse', 'expense', id, { amount: expense.amount_paise });
+
+  const expense = assertFound(getExpense(id), 'Expense');
+  audit(member, 'expense.reimburse', 'expense', id, { amount: paidPaise });
 
   await notify(
     expense.user_id,
     'expense.reimbursed',
-    `${formatINR(expense.amount_paise)} added to your wallet`,
+    `${formatINR(paidPaise)} added to your wallet`,
     expense.merchant,
     '/wallet',
   );
-  return assertFound(getExpense(id), 'Expense');
+  return expense;
 }
 
 /** Approves several claims at once. Failures are reported per claim. */
@@ -248,16 +263,19 @@ export async function bulkApprove(member: Member, ids: number[], note: string | 
   const approved: number[] = [];
   const failed: { id: number; error: string }[] = [];
 
-  ids.forEach(async (id) => {
+  // Must await each claim sequentially. `forEach(async …)` returned before any
+  // approval finished, so the UI always saw `approved: []` ("Approved 0 of N")
+  // even when claims had succeeded.
+  for (const id of ids) {
     try {
       await approveExpense(member, id, note);
       approved.push(id);
     } catch (err) {
       failed.push({ id, error: (err as Error).message });
     }
-  });
+  }
 
-  audit(member, 'expense.bulk_approve', 'expense', null, { ids });
+  audit(member, 'expense.bulk_approve', 'expense', null, { ids, approved, failed });
   return { requested: ids.length, approved, failed };
 }
 

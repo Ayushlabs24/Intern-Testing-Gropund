@@ -8,6 +8,9 @@ This is the product specification.
 - Roles, from least to most powerful: **member**, **admin**, **owner**.
 - Admins can approve, reject and reimburse claims, advance petty cash, manage budgets and invite members.
 - Only owners can change roles, remove members, invite admins and read the audit log.
+- Only owners can open Employee Management: profiles, employee calendars, assigned subscriptions, and the employee finance assistant. Members and admins receive HTTP 403.
+- Every signed-in member can use the Financial Assistant. Members receive answers about their own expenses, budgets, reimbursements and wallet. Admins and owners receive company budgets, department spend, employee expenses, subscriptions, cash flow and forecasts. Nobody receives another team's data.
+- The Financial Assistant retrieves those permitted Ledgerly records first, then a local Ollama model writes the natural-language answer from the retrieved records only.
 - A team must always have at least one owner.
 - **Nobody can see or act on anything that belongs to another team.** That covers claims, wallets, ledgers, budgets and reports.
 
@@ -75,7 +78,16 @@ draft ──submit──▶ submitted ──approve──▶ approved ──reim
 - If the job didn't run for a while, it catches up by creating one claim for each missed run date.
 - A paused series creates nothing until it's resumed.
 
-## 6. Reports
+## 6. Payment priority and follow-ups
+
+- Pending payments are claims that are still `submitted` or `approved`.
+- Each pending payment gets a priority score from days overdue after a 7-day window, payment age since submission, outstanding amount, and the number of previous follow-ups.
+- Scores map to **High**, **Medium**, or **Low**. Admins and owners see the team queue. Members see only their own pending payments.
+- A member can raise a follow-up on their own unresolved payment 7 days after submission. Further follow-ups are allowed every 7 days while it stays unresolved.
+- A follow-up notifies the team's admins and owners. An admin or owner can respond with an update or explanation, which notifies the employee.
+- Follow-ups, responses, status changes, and priority changes are stored in the payment request history. Priorities are recalculated when the payment is listed or when its status or follow-up count changes.
+
+## 7. Reports
 
 - Reports count approved and reimbursed claims by **spend date**.
 - "Top categories" lists the biggest categories first.

@@ -6,6 +6,7 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledgerly-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
 process.env.LOG_LEVEL = 'warn';
+process.env.ASSISTANT_DISABLE_OLLAMA = '1';
 
 const { db } = await import('../src/lib/db');
 

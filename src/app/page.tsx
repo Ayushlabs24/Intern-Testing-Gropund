@@ -26,6 +26,10 @@ export default function Dashboard() {
   const [queue, setQueue] = useState<Expense[]>([]);
   const [mine, setMine] = useState<Expense[]>([]);
   const [notes, setNotes] = useState<NotificationRow[]>([]);
+  const [payments, setPayments] = useState<{
+    items: { expenseId: number; merchant: string; userName: string; level: string; amountPaise: number; ageDays: number }[];
+    counts: { high: number; medium: number; low: number };
+  } | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
@@ -37,14 +41,19 @@ export default function Dashboard() {
       api<{ items: Expense[] }>(`/api/expenses${qs({ userId: me.userId })}`),
       isAdmin(me) ? api<{ items: Expense[] }>(`/api/expenses${qs({ status: 'submitted' })}`) : Promise.resolve({ items: [] }),
       api<{ items: NotificationRow[] }>('/api/notifications'),
+      api<{
+        items: { expenseId: number; merchant: string; userName: string; level: string; amountPaise: number; ageDays: number }[];
+        counts: { high: number; medium: number; low: number };
+      }>('/api/payments'),
     ])
-      .then(([w, s, b, m, q, n]) => {
+      .then(([w, s, b, m, q, n, p]) => {
         setBalance(w.balancePaise);
         setSummary(s);
         setBudgets(b.budgets);
         setMine(m.items.slice(0, 6));
         setQueue(q.items.filter((e) => e.user_id !== me.userId).slice(0, 8));
         setNotes(n.items.slice(0, 8));
+        setPayments(p);
       })
       .catch(setError);
   }, [me, month]);
@@ -71,6 +80,11 @@ export default function Dashboard() {
         />
         <Stat label="Awaiting approval" value={summary?.pending.count ?? '—'} sub={<Money paise={summary?.pending.totalPaise} />} />
         <Stat label="Budgets to watch" value={watch.length} sub={<Link href="/budgets">Open budgets</Link>} />
+        <Stat
+          label="High priority payments"
+          value={payments?.counts.high ?? '—'}
+          sub={<Link href="/payments">Open payments</Link>}
+        />
       </div>
 
       <div className="grid grid-2" style={{ marginTop: 16 }}>
@@ -121,6 +135,34 @@ export default function Dashboard() {
               ))}
             </tbody>
           </table>
+        </section>
+
+        <section className="card">
+          <div className="row">
+            <h2 style={{ margin: 0 }}>Payment priority</h2>
+            <span className="spacer" />
+            <Link href="/payments" className="small">Open payments</Link>
+          </div>
+          {!payments ? (
+            <p className="muted">Loading…</p>
+          ) : payments.items.filter((item) => item.level === 'high').length === 0 ? (
+            <p className="muted">No high-priority pending payments.</p>
+          ) : (
+            <table>
+              <tbody>
+                {payments.items.filter((item) => item.level === 'high').slice(0, 6).map((item) => (
+                  <tr key={item.expenseId}>
+                    <td>
+                      <Link href={`/expenses/${item.expenseId}`}>{item.merchant}</Link>
+                      <div className="muted small">{item.userName} · {item.ageDays} days waiting</div>
+                    </td>
+                    <td><span className="priority high">{item.level}</span></td>
+                    <td className="num"><Money paise={item.amountPaise} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
 
         <section className="card">

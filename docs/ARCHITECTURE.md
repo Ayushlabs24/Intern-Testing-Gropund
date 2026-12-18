@@ -32,6 +32,9 @@ SQLite (better-sqlite3, synchronous)          ← data/app.db
 | **Recurring** | `src/lib/recurring` | Monthly recurring claims and the daily job |
 | Notifications | `src/lib/notifications` | In-app notifications and (simulated) email |
 | Audit | `src/lib/audit` | Append-only audit log |
+| Employees | `src/lib/employees` | Owner profiles, calendars, subscriptions |
+| Assistant | `src/lib/assistant` | Role-scoped RAG retrieval and Ollama answers |
+| Payments | `src/lib/payments` | Priority scoring, follow-ups, responses, request history |
 
 ## Conventions
 

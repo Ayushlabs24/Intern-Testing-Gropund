@@ -104,6 +104,10 @@ export function listEvents(expenseId: number): ExpenseEvent[] {
 const deleteStmt = db.prepare('DELETE FROM expenses WHERE id = ?');
 const deleteEventsStmt = db.prepare('DELETE FROM expense_events WHERE expense_id = ?');
 export function deleteExpenseRow(id: number): void {
+  db.prepare('DELETE FROM payment_follow_up_responses WHERE expense_id = ?').run(id);
+  db.prepare('DELETE FROM payment_follow_ups WHERE expense_id = ?').run(id);
+  db.prepare('DELETE FROM payment_history WHERE expense_id = ?').run(id);
+  db.prepare('DELETE FROM payment_priorities WHERE expense_id = ?').run(id);
   deleteEventsStmt.run(id);
   deleteStmt.run(id);
 }
@@ -116,18 +120,25 @@ export function searchExpenses(filters: ExpenseFilters, limit = PAGE_SIZE) {
   const clauses: string[] = ['e.team_id = ?'];
   const params: unknown[] = [filters.teamId];
 
+  // Bind each filter's SQL and its parameter in the same loop so the ?
+  // placeholders stay aligned with FILTER_SQL's key order (status before
+  // category). Building clauses from one object and params from another used
+  // to swap status/category when both were set, which emptied the result set.
   const values = {
     userId: filters.userId,
-    category: filters.category,
     status: filters.status,
+    category: filters.category,
     from: filters.from,
     to: filters.to,
   };
 
   for (const [key, sql] of Object.entries(FILTER_SQL)) {
-    if (values[key as keyof typeof values] !== undefined) clauses.push(sql);
+    const value = values[key as keyof typeof values];
+    if (value !== undefined) {
+      clauses.push(sql);
+      params.push(value);
+    }
   }
-  params.push(...Object.values(values).filter((v) => v !== undefined));
 
   if (filters.q) {
     clauses.push('(e.merchant LIKE ? OR e.description LIKE ?)');
