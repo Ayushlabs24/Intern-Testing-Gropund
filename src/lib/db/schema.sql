@@ -172,3 +172,21 @@ CREATE TABLE IF NOT EXISTS daily_reports (
   mtd_total    INTEGER NOT NULL,
   generated_at TEXT NOT NULL
 );
+
+-- Uploaded bills/screenshots used by Smart Expense Capture.
+CREATE TABLE IF NOT EXISTS expense_captures (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id          INTEGER NOT NULL REFERENCES teams(id),
+  user_id          INTEGER NOT NULL REFERENCES users(id),
+  kind             TEXT NOT NULL CHECK (kind IN ('bill', 'screenshot')),
+  file_name        TEXT NOT NULL,
+  mime             TEXT NOT NULL,
+  stored_name      TEXT NOT NULL,
+  ocr_text         TEXT NOT NULL DEFAULT '',
+  extraction_json  TEXT NOT NULL DEFAULT '{}',
+  invoice_number   TEXT,
+  expense_id       INTEGER REFERENCES expenses(id),
+  created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_expense_captures_user ON expense_captures(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_expense_captures_invoice ON expense_captures(team_id, invoice_number);
